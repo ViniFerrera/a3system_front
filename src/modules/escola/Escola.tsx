@@ -3,7 +3,7 @@ import { PageHeader, SegmentedControl, PageLoader } from "@/components/ui";
 import { useToast } from "@/components/ui";
 import { useLoading } from "@/components/ui/LoadingOverlay";
 import { LayoutDashboard, Plus, FileText, FileSpreadsheet, CalendarRange, Settings, School } from "lucide-react";
-import type { Instituicao, InstituicaoPreco, InstituicaoSetor } from "@/types";
+import type { Instituicao, InstituicaoPreco, InstituicaoSetor, Order } from "@/types";
 import { EscolaApi } from "@/services/escolaApi";
 import { EscolaDashboard } from "./EscolaDashboard";
 import { EscolaOrdemForm } from "./EscolaOrdemForm";
@@ -23,6 +23,7 @@ export const EscolaModule: React.FC = () => {
 	const [carregando, setCarregando] = useState(true);
 	const [aba, setAba] = useState<Aba>("dashboard");
 	const [refreshKey, setRefreshKey] = useState(0);
+	const [ordemEditando, setOrdemEditando] = useState<Order | null>(null);
 
 	const carregarBase = useCallback(async () => {
 		try {
@@ -65,7 +66,7 @@ export const EscolaModule: React.FC = () => {
 
 	const abas: { key: Aba; label: string; icon: React.ReactNode }[] = [
 		{ key: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="w-4 h-4" /> },
-		{ key: "nova", label: "Nova Ordem", icon: <Plus className="w-4 h-4" /> },
+		{ key: "nova", label: ordemEditando ? "Editar Ordem" : "Nova Ordem", icon: <Plus className="w-4 h-4" /> },
 		{ key: "ordens", label: "Ordens", icon: <FileText className="w-4 h-4" /> },
 		{ key: "faturas", label: "Faturas", icon: <FileSpreadsheet className="w-4 h-4" /> },
 		{ key: "relatorios", label: "Relatórios", icon: <CalendarRange className="w-4 h-4" /> },
@@ -79,20 +80,31 @@ export const EscolaModule: React.FC = () => {
 				subtitle="Gestão de ordens, faturamento e relatórios da instituição"
 			/>
 
-			<SegmentedControl<Aba> value={aba} onChange={setAba} segments={abas} />
+			<SegmentedControl<Aba> value={aba} onChange={(a) => { if (a === "nova") setOrdemEditando(null); setAba(a); }} segments={abas} />
 
 			<div>
 				{aba === "dashboard" && <EscolaDashboard instId={instId} refreshKey={refreshKey} />}
 				{aba === "nova" && (
 					<EscolaOrdemForm
+						key={ordemEditando?.id ?? "novo"}
 						instId={instId}
 						setores={setores}
 						precos={precos}
+						ordemEditando={ordemEditando ?? undefined}
 						onCriada={() => { setRefreshKey((k) => k + 1); setAba("ordens"); }}
+						onSalva={() => { setOrdemEditando(null); setRefreshKey((k) => k + 1); setAba("ordens"); }}
+						onCancelarEdicao={() => { setOrdemEditando(null); setAba("ordens"); }}
 						onDadosMudaram={recarregarConfig}
 					/>
 				)}
-				{aba === "ordens" && <EscolaOrdensList instId={instId} setores={setores} refreshKey={refreshKey} />}
+				{aba === "ordens" && (
+					<EscolaOrdensList
+						instId={instId}
+						setores={setores}
+						refreshKey={refreshKey}
+						onEditar={(o) => { setOrdemEditando(o); setAba("nova"); }}
+					/>
+				)}
 				{aba === "faturas" && <EscolaFaturas instId={instId} refreshKey={refreshKey} />}
 				{aba === "relatorios" && <EscolaRelatorios instId={instId} />}
 				{aba === "config" && (

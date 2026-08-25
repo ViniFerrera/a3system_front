@@ -4,7 +4,7 @@ import { Badge, Button, DataTable, TableHead, Th, Field, Select } from "@/compon
 import { useToast, useConfirm } from "@/components/ui";
 import { useLoading } from "@/components/ui/LoadingOverlay";
 import { Utils } from "@/utils";
-import { CheckCircle2, Download, FileText, Filter, ChevronDown, ChevronUp, List } from "lucide-react";
+import { CheckCircle2, Download, FileText, Filter, ChevronDown, ChevronUp, List, Pencil, Ban } from "lucide-react";
 import type { InstituicaoSetor, Order } from "@/types";
 import { EscolaApi } from "@/services/escolaApi";
 
@@ -12,13 +12,15 @@ interface Props {
 	instId: number;
 	setores: InstituicaoSetor[];
 	refreshKey: number;
+	onEditar: (ordem: Order) => void;
 }
 
-export const EscolaOrdensList: React.FC<Props> = ({ instId, setores, refreshKey }) => {
+export const EscolaOrdensList: React.FC<Props> = ({ instId, setores, refreshKey, onEditar }) => {
 	const toast = useToast();
 	const confirm = useConfirm();
 	const loading = useLoading();
 	const [ordens, setOrdens] = useState<Order[]>([]);
+	const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set());
 	const [carregando, setCarregando] = useState(true);
 	const [expandido, setExpandido] = useState<number | null>(null);
 	const [fSetor, setFSetor] = useState("");
@@ -44,6 +46,37 @@ export const EscolaOrdensList: React.FC<Props> = ({ instId, setores, refreshKey 
 	}, [instId, fSetor, fStatus, fMes, toast, loading]);
 
 	useEffect(() => { carregar(); }, [carregar, refreshKey]);
+
+	// Competências com fatura PAGA: ordens desses meses não podem ser editadas/canceladas.
+	useEffect(() => {
+		let vivo = true;
+		EscolaApi.getFaturas(instId)
+			.then((fs) => { if (vivo) setMesesFechados(new Set(fs.filter((f) => f.status === "PAGA").map((f) => f.competencia))); })
+			.catch(() => { /* silencioso: guardrail também é validado no backend */ });
+		return () => { vivo = false; };
+	}, [instId, refreshKey]);
+
+	const ehFechado = (o: Order) => mesesFechados.has((o.data || "").slice(0, 7));
+
+	const cancelar = async (o: Order) => {
+		const ok = await confirm({
+			title: "Cancelar ordem",
+			message: `Cancelar a ordem ${o.inst_codigo}? Ela sai do faturamento e do dashboard${o.status === "CONCLUIDA" ? ", e o estoque é estornado" : ""}. O código e o comprovante são mantidos no histórico.`,
+			confirmLabel: "Cancelar ordem",
+			danger: true,
+		});
+		if (!ok) return;
+		loading.show("Cancelando ordem...");
+		try {
+			await EscolaApi.cancelarOrdem(instId, o.id!);
+			toast.success("Ordem cancelada.");
+			carregar();
+		} catch (e: any) {
+			toast.error(e?.response?.data?.details || "Erro ao cancelar.");
+		} finally {
+			loading.hide();
+		}
+	};
 
 	const concluir = async (o: Order) => {
 		const ok = await confirm({
@@ -139,6 +172,16 @@ export const EscolaOrdensList: React.FC<Props> = ({ instId, setores, refreshKey 
 											<Button size="sm" variant="ghost" icon={<Download className="w-3.5 h-3.5" />} onClick={() => baixarComprovante(o)} title="Comprovante" />
 											{o.status === "ABERTA" && (
 												<Button size="sm" variant="subtle" icon={<CheckCircle2 className="w-3.5 h-3.5" />} onClick={() => concluir(o)}>Concluir</Button>
+											)}
+											{o.status !== "CANCELADA" && (
+												<Button size="sm" variant="ghost" icon={<Pencil className="w-3.5 h-3.5" />}
+													onClick={() => onEditar(o)} disabled={ehFechado(o)}
+													title={ehFechado(o) ? "Mês fechado (fatura paga)" : "Editar"} />
+											)}
+											{o.status !== "CANCELADA" && (
+												<Button size="sm" variant="ghost" icon={<Ban className="w-3.5 h-3.5" />}
+													onClick={() => cancelar(o)} disabled={ehFechado(o)}
+													title={ehFechado(o) ? "Mês fechado (fatura paga)" : "Cancelar ordem"} />
 											)}
 											<button onClick={() => setExpandido(aberto ? null : (o.id ?? null))}
 												className="p-1.5 text-slate-400 hover:text-primary-600">

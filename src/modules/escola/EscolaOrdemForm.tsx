@@ -4,8 +4,8 @@ import { Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { useToast } from "@/components/ui";
 import { useLoading } from "@/components/ui/LoadingOverlay";
 import { Utils } from "@/utils";
-import { Plus, Trash2, Save, FileText, Check } from "lucide-react";
-import type { InstituicaoPreco, InstituicaoSetor } from "@/types";
+import { Plus, Trash2, Save, FileText, Check, X } from "lucide-react";
+import type { InstituicaoPreco, InstituicaoSetor, Order } from "@/types";
 import { EscolaApi } from "@/services/escolaApi";
 import {
 	CATEGORIA_LABELS, categoriasDisponiveis, opcoesTamanho, opcoesGramatura,
@@ -24,27 +24,67 @@ const linhaVazia = (categoria: string): LinhaItem => ({
 	categoria, tamanho: "", gramatura: "", cor: "", quantidade: "",
 });
 
+// Reconstrói uma linha editável a partir de um item salvo. Recupera a categoria
+// (1º token de rule_applied → reverso de CATEGORIA_LABELS) e só preenche
+// gramatura/tamanho/cor se a categoria oferecer a opção, para o preço casar
+// como no cadastro.
+const itemParaLinha = (it: any, precos: InstituicaoPreco[], cats: string[]): LinhaItem => {
+	const primeiro = String(it.ruleApplied ?? it.rule_applied ?? "").trim().split(/\s+/)[0];
+	let categoria = CATEGORIA_LABELS[primeiro] ? primeiro : "";
+	if (!categoria) {
+		const found = Object.entries(CATEGORIA_LABELS).find(([, label]) => label === it.servico);
+		categoria = found ? found[0] : (cats[0] || "COPIA_PB");
+	}
+	const grStr = String(it.gramatura ?? "");
+	const tamStr = String(it.tamanho ?? "");
+	const corStr = String(it.cor ?? "");
+	return {
+		categoria,
+		gramatura: opcoesGramatura(precos, categoria).includes(grStr) ? grStr : "",
+		tamanho: opcoesTamanho(precos, categoria).includes(tamStr) ? tamStr : "",
+		cor: opcoesCor(precos, categoria).includes(corStr) ? corStr : "",
+		quantidade: String(it.quantidade ?? ""),
+	};
+};
+
 interface Props {
 	instId: number;
 	setores: InstituicaoSetor[];
 	precos: InstituicaoPreco[];
 	onCriada: () => void;
 	onDadosMudaram: () => void;
+	ordemEditando?: Order;
+	onSalva?: () => void;
+	onCancelarEdicao?: () => void;
 }
 
 const NOVO = "__novo__";
 
-export const EscolaOrdemForm: React.FC<Props> = ({ instId, setores, precos, onCriada, onDadosMudaram }) => {
+export const EscolaOrdemForm: React.FC<Props> = ({
+	instId, setores, precos, onCriada, onDadosMudaram,
+	ordemEditando, onSalva, onCancelarEdicao,
+}) => {
 	const toast = useToast();
 	const loading = useLoading();
+	const editando = !!ordemEditando;
 	const cats = useMemo(() => categoriasDisponiveis(precos), [precos]);
 
-	const [setorId, setSetorId] = useState<string>(setores[0]?.id ? String(setores[0].id) : "");
-	const [solicitante, setSolicitante] = useState("");
+	const [setorId, setSetorId] = useState<string>(
+		ordemEditando?.inst_setor_id ? String(ordemEditando.inst_setor_id)
+			: setores[0]?.id ? String(setores[0].id) : ""
+	);
+	const [solicitante, setSolicitante] = useState(ordemEditando?.inst_solicitante || "");
 	const [novoColab, setNovoColab] = useState("");
 	const [modoNovoColab, setModoNovoColab] = useState(false);
-	const [descricao, setDescricao] = useState("");
-	const [linhas, setLinhas] = useState<LinhaItem[]>([linhaVazia(cats[0] || "COPIA_PB")]);
+	const [descricao, setDescricao] = useState(ordemEditando?.descricao || "");
+	const [dataEntrada, setDataEntrada] = useState<string>(
+		ordemEditando?.data ? String(ordemEditando.data).slice(0, 10) : Utils.localIsoNow().slice(0, 10)
+	);
+	const [linhas, setLinhas] = useState<LinhaItem[]>(() =>
+		ordemEditando?.items?.length
+			? ordemEditando.items.map((it) => itemParaLinha(it, precos, cats))
+			: [linhaVazia(cats[0] || "COPIA_PB")]
+	);
 	const [arquivos, setArquivos] = useState<FileList | null>(null);
 	const [salvando, setSalvando] = useState(false);
 
@@ -89,6 +129,28 @@ export const EscolaOrdemForm: React.FC<Props> = ({ instId, setores, precos, onCr
 
 	const salvar = async () => {
 		if (!setorId) return toast.error("Selecione o setor.");
+
+		// Fix robusto do solicitante: se digitou um novo colaborador e não clicou
+		// no ✓, confirma automaticamente antes de enviar (o nome não se perde).
+		let solicitanteFinal = solicitante;
+		if (modoNovoColab && novoColab.trim()) {
+			const nome = novoColab.trim();
+			loading.show("Adicionando colaborador...");
+			try {
+				await EscolaApi.addColaborador(instId, Number(setorId), nome);
+				onDadosMudaram();
+				solicitanteFinal = nome;
+				setSolicitante(nome);
+				setModoNovoColab(false);
+				setNovoColab("");
+			} catch {
+				loading.hide();
+				return toast.error("Erro ao adicionar colaborador.");
+			}
+			loading.hide();
+		}
+		if (!solicitanteFinal.trim()) return toast.error("Informe o solicitante.");
+
 		const itensValidos = linhas.filter((l) => Number(l.quantidade) > 0);
 		if (itensValidos.length === 0) return toast.error("Adicione ao menos um item com quantidade.");
 
@@ -109,23 +171,29 @@ export const EscolaOrdemForm: React.FC<Props> = ({ instId, setores, precos, onCr
 
 		const form = new FormData();
 		form.append("setor_id", setorId);
-		form.append("solicitante", solicitante);
+		form.append("solicitante", solicitanteFinal);
 		form.append("descricao", descricao);
-		form.append("data", Utils.localIsoNow());
+		form.append("data", dataEntrada);
 		form.append("total", String(total));
 		form.append("items", JSON.stringify(items));
 		if (arquivos) Array.from(arquivos).forEach((f) => form.append("files", f));
 
 		setSalvando(true);
-		loading.show("Criando ordem...");
+		loading.show(editando ? "Salvando alterações..." : "Criando ordem...");
 		try {
-			const ordem = await EscolaApi.criarOrdem(instId, form);
-			toast.success(`Ordem ${ordem.inst_codigo || ""} criada.`);
-			setLinhas([linhaVazia(cats[0] || "COPIA_PB")]);
-			setSolicitante(""); setDescricao(""); setArquivos(null);
-			onCriada();
+			if (editando && ordemEditando?.id) {
+				const ordem = await EscolaApi.editarOrdem(instId, ordemEditando.id, form);
+				toast.success(`Ordem ${ordem.inst_codigo || ""} atualizada.`);
+				onSalva?.();
+			} else {
+				const ordem = await EscolaApi.criarOrdem(instId, form);
+				toast.success(`Ordem ${ordem.inst_codigo || ""} criada.`);
+				setLinhas([linhaVazia(cats[0] || "COPIA_PB")]);
+				setSolicitante(""); setDescricao(""); setArquivos(null);
+				onCriada();
+			}
 		} catch (e: any) {
-			toast.error(e?.response?.data?.details || "Erro ao criar ordem.");
+			toast.error(e?.response?.data?.details || (editando ? "Erro ao salvar alterações." : "Erro ao criar ordem."));
 		} finally {
 			setSalvando(false);
 			loading.hide();
@@ -134,8 +202,20 @@ export const EscolaOrdemForm: React.FC<Props> = ({ instId, setores, precos, onCr
 
 	return (
 		<div className="space-y-4">
+			{editando && (
+				<div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+					<span className="text-sm font-semibold text-amber-800">
+						Editando ordem {ordemEditando?.inst_codigo || ""}
+					</span>
+					{onCancelarEdicao && (
+						<Button size="sm" variant="ghost" icon={<X className="w-3.5 h-3.5" />} onClick={onCancelarEdicao}>
+							Cancelar edição
+						</Button>
+					)}
+				</div>
+			)}
 			<Card className="p-4">
-				<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+				<div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
 					<Field label="Setor" required>
 						<Select value={setorId} onChange={(e) => { setSetorId(e.target.value); setSolicitante(""); setModoNovoColab(false); }}>
 							<option value="">Selecione…</option>
@@ -144,7 +224,7 @@ export const EscolaOrdemForm: React.FC<Props> = ({ instId, setores, precos, onCr
 							))}
 						</Select>
 					</Field>
-					<Field label="Solicitante">
+					<Field label="Solicitante" required>
 						{modoNovoColab ? (
 							<div className="flex items-center gap-2">
 								<Input autoFocus value={novoColab} onChange={(e) => setNovoColab(e.target.value)}
@@ -161,6 +241,9 @@ export const EscolaOrdemForm: React.FC<Props> = ({ instId, setores, precos, onCr
 								<option value={NOVO}>＋ Novo colaborador</option>
 							</Select>
 						)}
+					</Field>
+					<Field label="Data de entrada" required>
+						<Input type="date" value={dataEntrada} onChange={(e) => setDataEntrada(e.target.value)} />
 					</Field>
 					<Field label="Anexos">
 						<input
@@ -255,9 +338,12 @@ export const EscolaOrdemForm: React.FC<Props> = ({ instId, setores, precos, onCr
 				</div>
 			</Card>
 
-			<div className="flex justify-end">
+			<div className="flex justify-end gap-2">
+				{editando && onCancelarEdicao && (
+					<Button variant="secondary" onClick={onCancelarEdicao}>Cancelar</Button>
+				)}
 				<Button icon={<Save className="w-4 h-4" />} loading={salvando} onClick={salvar}>
-					Criar ordem
+					{editando ? "Salvar alterações" : "Criar ordem"}
 				</Button>
 			</div>
 		</div>
