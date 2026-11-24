@@ -9,7 +9,7 @@ import type { InstituicaoPreco, InstituicaoSetor, Order } from "@/types";
 import { EscolaApi } from "@/services/escolaApi";
 import {
 	CATEGORIA_LABELS, categoriasDisponiveis, opcoesTamanho, opcoesGramatura,
-	opcoesCor, calcularPrecoInstituicao,
+	opcoesCor, calcularPrecoInstituicao, labelDe,
 } from "./precoEscola";
 
 interface LinhaItem {
@@ -30,10 +30,12 @@ const linhaVazia = (categoria: string): LinhaItem => ({
 // como no cadastro.
 const itemParaLinha = (it: any, precos: InstituicaoPreco[], cats: string[]): LinhaItem => {
 	const primeiro = String(it.ruleApplied ?? it.rule_applied ?? "").trim().split(/\s+/)[0];
-	let categoria = CATEGORIA_LABELS[primeiro] ? primeiro : "";
+	// Aceita a categoria do rule_applied se for built-in OU personalizada presente.
+	let categoria = (CATEGORIA_LABELS[primeiro] || cats.includes(primeiro)) ? primeiro : "";
 	if (!categoria) {
-		const found = Object.entries(CATEGORIA_LABELS).find(([, label]) => label === it.servico);
-		categoria = found ? found[0] : (cats[0] || "COPIA_PB");
+		// Fallback: casa pelo rótulo (built-in ou personalizado) == servico salvo.
+		const porLabel = cats.find((c) => labelDe(precos, c) === it.servico);
+		categoria = porLabel || (cats[0] || "COPIA_PB");
 	}
 	const grStr = String(it.gramatura ?? "");
 	const tamStr = String(it.tamanho ?? "");
@@ -157,7 +159,7 @@ export const EscolaOrdemForm: React.FC<Props> = ({
 		const items = itensValidos.map((l) => {
 			const p = precoLinha(l);
 			return {
-				servico: CATEGORIA_LABELS[l.categoria] || l.categoria,
+				servico: labelDe(precos, l.categoria),
 				material: [l.gramatura, l.tamanho].filter(Boolean).join(" "),
 				gramatura: l.gramatura || "",
 				tamanho: l.tamanho || "",
@@ -277,7 +279,7 @@ export const EscolaOrdemForm: React.FC<Props> = ({
 								<div className="col-span-2 sm:col-span-3">
 									<Field label="Produto">
 										<Select value={l.categoria} onChange={(e) => setLinha(i, { categoria: e.target.value, tamanho: "", gramatura: "", cor: "" })}>
-											{cats.map((c) => <option key={c} value={c}>{CATEGORIA_LABELS[c] || c}</option>)}
+											{cats.map((c) => <option key={c} value={c}>{labelDe(precos, c)}</option>)}
 										</Select>
 									</Field>
 								</div>

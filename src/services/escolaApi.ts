@@ -5,6 +5,9 @@
 import { api } from "./api";
 import type { Instituicao, InstituicaoPreco, InstituicaoSetor, InstituicaoFatura, Order } from "../types";
 
+export interface ServicoVariacaoInput { tamanho?: string; cor?: string; valor_unitario: number }
+export interface ServicoPayload { label: string; variacoes: ServicoVariacaoInput[] }
+
 export interface SetorMetrica { setor: string; ordens: number; receita: number; impressoes: number }
 export interface ServicoMetrica { servico: string; ordens: number; receita: number; impressoes: number }
 
@@ -32,6 +35,13 @@ export const EscolaApi = {
 		api.get<InstituicaoPreco[]>(`/escola/${instId}/precos`).then((r) => r.data),
 	putPreco: (instId: number, id: number, body: { valor_unitario: number; ativo?: boolean }) =>
 		api.put(`/escola/${instId}/precos/${id}`, body).then((r) => r.data),
+
+	criarServico: (instId: number, body: ServicoPayload) =>
+		api.post(`/escola/${instId}/servicos`, body).then((r) => r.data),
+	editarServico: (instId: number, categoria: string, body: ServicoPayload) =>
+		api.put(`/escola/${instId}/servicos/${encodeURIComponent(categoria)}`, body).then((r) => r.data),
+	excluirServico: (instId: number, categoria: string) =>
+		api.delete(`/escola/${instId}/servicos/${encodeURIComponent(categoria)}`).then((r) => r.data),
 
 	getSetores: (instId: number) =>
 		api.get<InstituicaoSetor[]>(`/escola/${instId}/setores`).then((r) => r.data),

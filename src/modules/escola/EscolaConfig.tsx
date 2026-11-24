@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Button, Input, SegmentedControl } from "@/components/ui";
-import { useToast } from "@/components/ui";
+import { useToast, useConfirm } from "@/components/ui";
 import { useLoading } from "@/components/ui/LoadingOverlay";
-import { Save, Plus, X } from "lucide-react";
+import { Save, Plus, X, Pencil, Trash2 } from "lucide-react";
 import type { InstituicaoPreco, InstituicaoSetor } from "@/types";
 import { EscolaApi } from "@/services/escolaApi";
-import { CATEGORIA_LABELS, CATEGORIA_ORDEM_CONFIG } from "./precoEscola";
+import { CATEGORIA_ORDEM_CONFIG, labelDe, isServicoCustom } from "./precoEscola";
+import { EscolaServicoModal, type ServicoEmEdicao } from "./EscolaServicoModal";
 
 // Campo de preço: "R$" fixo à esquerda e sempre duas casas decimais (formata no
 // blur). Emite o valor normalizado com ponto decimal.
@@ -44,10 +45,13 @@ interface Props {
 export const EscolaConfig: React.FC<Props> = ({ instId, precos, setores, onChanged }) => {
 	const toast = useToast();
 	const loading = useLoading();
+	const confirm = useConfirm();
 	const [aba, setAba] = useState<"precos" | "setores">("precos");
 	const [valores, setValores] = useState<Record<number, string>>({});
 	const [setorEdits, setSetorEdits] = useState<Record<number, Partial<InstituicaoSetor>>>({});
 	const [colabInputs, setColabInputs] = useState<Record<number, string>>({});
+	const [modalServico, setModalServico] = useState(false);
+	const [servicoEdit, setServicoEdit] = useState<ServicoEmEdicao | null>(null);
 
 	const salvarPreco = async (p: InstituicaoPreco) => {
 		const novo = valores[p.id!] !== undefined ? Number(valores[p.id!]) : p.valor_unitario;
@@ -115,7 +119,36 @@ export const EscolaConfig: React.FC<Props> = ({ instId, precos, setores, onChang
 		(acc[p.categoria] = acc[p.categoria] || []).push(p);
 		return acc;
 	}, {});
-	const categoriasOrdenadas = CATEGORIA_ORDEM_CONFIG.filter((c) => linhasPorCategoria[c]?.length);
+	// Built-ins na ordem fixa + serviços personalizados (SVC_*) ao final, por nome.
+	const builtinsConfig = CATEGORIA_ORDEM_CONFIG.filter((c) => linhasPorCategoria[c]?.length);
+	const customsConfig = Object.keys(linhasPorCategoria)
+		.filter(isServicoCustom)
+		.sort((a, b) => labelDe(precos, a).localeCompare(labelDe(precos, b)));
+	const categoriasOrdenadas = [...builtinsConfig, ...customsConfig];
+
+	const abrirCriarServico = () => { setServicoEdit(null); setModalServico(true); };
+	const abrirEditarServico = (categoria: string) => {
+		setServicoEdit({ categoria, label: labelDe(precos, categoria), linhas: linhasPorCategoria[categoria] || [] });
+		setModalServico(true);
+	};
+	const excluirServico = async (categoria: string) => {
+		const ok = await confirm({
+			title: "Excluir serviço?",
+			message: `O serviço "${labelDe(precos, categoria)}" e todas as suas variações serão removidos.`,
+			confirmLabel: "Excluir", danger: true,
+		});
+		if (!ok) return;
+		loading.show("Excluindo serviço...");
+		try {
+			await EscolaApi.excluirServico(instId, categoria);
+			toast.success("Serviço excluído.");
+			onChanged();
+		} catch {
+			toast.error("Erro ao excluir serviço.");
+		} finally {
+			loading.hide();
+		}
+	};
 
 	return (
 		<div className="space-y-4">
@@ -129,27 +162,42 @@ export const EscolaConfig: React.FC<Props> = ({ instId, precos, setores, onChang
 			/>
 
 			{aba === "precos" ? (
-				<div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-					{categoriasOrdenadas.map((cat) => (
-						<Card key={cat} className="p-4">
-							<h3 className="text-sm font-bold text-ink mb-3">{CATEGORIA_LABELS[cat] || cat}</h3>
-							<div className="space-y-1.5">
-								{linhasPorCategoria[cat].map((p) => (
-									<div key={p.id} className="flex items-center gap-2 text-sm">
-										<span className="flex-1 text-ink-muted">
-											{[p.gramatura, p.tamanho, p.cor === "PB" ? "P&B" : p.cor === "COLOR" ? "Color" : "",
-											  p.faixa_min != null ? `até ${p.faixa_max}` : ""].filter(Boolean).join(" · ") || "—"}
-										</span>
-										<div className="w-28">
-											<PrecoInput valorInicial={p.valor_unitario}
-												onChange={(v) => setValores((val) => ({ ...val, [p.id!]: v }))} />
+				<div className="space-y-4">
+					<div className="flex justify-end">
+						<Button size="sm" variant="subtle" icon={<Plus className="w-3.5 h-3.5" />} onClick={abrirCriarServico}>
+							Criar serviço
+						</Button>
+					</div>
+					<div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+						{categoriasOrdenadas.map((cat) => (
+							<Card key={cat} className="p-4">
+								<div className="flex items-center justify-between mb-3">
+									<h3 className="text-sm font-bold text-ink">{labelDe(precos, cat)}</h3>
+									{isServicoCustom(cat) && (
+										<div className="flex items-center gap-0.5">
+											<Button size="sm" variant="ghost" icon={<Pencil className="w-3.5 h-3.5" />} onClick={() => abrirEditarServico(cat)} />
+											<Button size="sm" variant="ghost" icon={<Trash2 className="w-3.5 h-3.5" />} onClick={() => excluirServico(cat)} />
 										</div>
-										<Button size="sm" variant="ghost" icon={<Save className="w-3.5 h-3.5" />} onClick={() => salvarPreco(p)} />
-									</div>
-								))}
-							</div>
-						</Card>
-					))}
+									)}
+								</div>
+								<div className="space-y-1.5">
+									{linhasPorCategoria[cat].map((p) => (
+										<div key={p.id} className="flex items-center gap-2 text-sm">
+											<span className="flex-1 text-ink-muted">
+												{[p.gramatura, p.tamanho, p.cor === "PB" ? "P&B" : p.cor === "COLOR" ? "Color" : "",
+												  p.faixa_min != null ? `até ${p.faixa_max}` : ""].filter((x) => x && x !== "-").join(" · ") || "—"}
+											</span>
+											<div className="w-28">
+												<PrecoInput valorInicial={p.valor_unitario}
+													onChange={(v) => setValores((val) => ({ ...val, [p.id!]: v }))} />
+											</div>
+											<Button size="sm" variant="ghost" icon={<Save className="w-3.5 h-3.5" />} onClick={() => salvarPreco(p)} />
+										</div>
+									))}
+								</div>
+							</Card>
+						))}
+					</div>
 				</div>
 			) : (
 				<Card className="p-4">
@@ -203,6 +251,17 @@ export const EscolaConfig: React.FC<Props> = ({ instId, precos, setores, onChang
 						))}
 					</div>
 				</Card>
+			)}
+
+			{modalServico && (
+				<EscolaServicoModal
+					key={servicoEdit?.categoria || "novo"}
+					isOpen={modalServico}
+					onClose={() => setModalServico(false)}
+					instId={instId}
+					servico={servicoEdit}
+					onSalvo={() => { setModalServico(false); onChanged(); }}
+				/>
 			)}
 		</div>
 	);

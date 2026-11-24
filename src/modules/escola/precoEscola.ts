@@ -16,6 +16,9 @@ export const CATEGORIA_LABELS: Record<string, string> = {
 	ENCADERNACAO: "Encadernação",
 	PLASTIFICACAO: "Plastificação",
 	PAPEL_FOTO: "Papel Foto",
+	GUILHOTINA: "Guilhotina",
+	SILHOUETTE: "Silhouette",
+	AJUSTE_MANUAL: "Ajuste Manual",
 };
 
 // Ordem de exibição das categorias no seletor.
@@ -23,6 +26,7 @@ export const CATEGORIA_ORDEM = [
 	"COPIA_PB", "IMPRESSAO_PB", "COPIA_IMPR_COLOR",
 	"COUCHE_PB", "COUCHE_COLOR", "ADESIVO_COMUM", "ADESIVO_FOTO",
 	"ENCADERNACAO", "PLASTIFICACAO", "PAPEL_FOTO",
+	"GUILHOTINA", "SILHOUETTE", "AJUSTE_MANUAL",
 ];
 
 // Ordem das categorias na tela de CONFIG (3 colunas). Fixas primeiro, resto
@@ -31,15 +35,37 @@ export const CATEGORIA_ORDEM_CONFIG = [
 	"COPIA_IMPR_COLOR", "COPIA_PB", "IMPRESSAO_PB",
 	"COUCHE_PB", "COUCHE_COLOR", "PLASTIFICACAO",
 	"ADESIVO_COMUM", "ADESIVO_FOTO", "ENCADERNACAO", "PAPEL_FOTO",
+	"GUILHOTINA", "SILHOUETTE", "AJUSTE_MANUAL",
 ];
 
 const ativos = (precos: InstituicaoPreco[]) => precos.filter((p) => p.ativo !== false);
-const norm = (v: unknown) => (v === undefined || v === null || v === "" ? null : v);
+// "-" é o sentinela de "característica ausente" (serviços personalizados).
+// Normaliza "", null e "-" todos para null → casam entre si no preço.
+const norm = (v: unknown) =>
+	(v === undefined || v === null || v === "" || v === "-" ? null : v);
 const uniq = (arr: (string | undefined)[]) =>
-	Array.from(new Set(arr.filter((v): v is string => !!v)));
+	Array.from(new Set(arr.filter((v): v is string => !!v && v !== "-")));
 
-export const categoriasDisponiveis = (precos: InstituicaoPreco[]) =>
-	CATEGORIA_ORDEM.filter((c) => precos.some((p) => p.categoria === c));
+// Serviços personalizados têm categoria com prefixo "SVC_".
+export const isServicoCustom = (categoria: string) => categoria.startsWith("SVC_");
+
+// Rótulo de uma categoria: built-in via CATEGORIA_LABELS; personalizado via o
+// label gravado nas linhas; senão a própria chave.
+export const labelDe = (precos: InstituicaoPreco[], categoria: string): string => {
+	if (CATEGORIA_LABELS[categoria]) return CATEGORIA_LABELS[categoria];
+	const row = precos.find((p) => p.categoria === categoria && p.label);
+	return row?.label || categoria;
+};
+
+// Built-ins na ordem fixa + personalizados (SVC_*) presentes, ordenados por nome.
+export const categoriasDisponiveis = (precos: InstituicaoPreco[]) => {
+	const presentes = Array.from(new Set(precos.map((p) => p.categoria)));
+	const builtins = CATEGORIA_ORDEM.filter((c) => presentes.includes(c));
+	const customs = presentes
+		.filter(isServicoCustom)
+		.sort((a, b) => labelDe(precos, a).localeCompare(labelDe(precos, b)));
+	return [...builtins, ...customs];
+};
 
 export const opcoesTamanho = (precos: InstituicaoPreco[], categoria: string) =>
 	uniq(ativos(precos).filter((p) => p.categoria === categoria).map((p) => p.tamanho));
