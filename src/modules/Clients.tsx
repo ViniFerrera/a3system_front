@@ -92,14 +92,18 @@ export const ClientsModule = ({
 
 	// CORREÇÃO (BUG TELA BRANCA): Tratamento seguro para strings nulas
 	const filteredClients = useMemo(() => {
-		const term = searchTerm.toLowerCase();
+		// Pedido 006: nome/e-mail com busca tolerante (acento/espaço/pontuação/1
+		// letra); campos numéricos (CPF/telefone) por substring normalizada, sem
+		// fuzzy, para não casar número parecido; ID por correspondência crua.
+		const n = Utils.normalizeSearch(searchTerm);
+		if (!n) return clients;
 		return clients.filter(
 			(c) =>
-				(c.nome || "").toLowerCase().includes(term) ||
-				(c.email || "").toLowerCase().includes(term) ||
-				(c.cpf_cnpj || "").includes(term) ||
-				(c.telefone || "").includes(term) || // Pesquisa por Telefone
-				String(c.id).includes(term) // Pesquisa por ID
+				Utils.matchesSearch(searchTerm, c.nome) ||
+				Utils.matchesSearch(searchTerm, c.email) ||
+				Utils.normalizeSearch(c.cpf_cnpj).includes(n) ||
+				Utils.normalizeSearch(c.telefone).includes(n) ||
+				String(c.id).includes(searchTerm.trim())
 		);
 	}, [clients, searchTerm]);
 

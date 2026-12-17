@@ -2,6 +2,7 @@
 // O restante da lógica permanece, mas como solicitado, segue o arquivo completo atualizado.
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { Utils } from "@/utils";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { MultiSelect } from "@/components/ui/MultiSelect";
@@ -124,14 +125,13 @@ export const StockModule = ({
 	const filteredStock = useMemo(() => {
 		let filtered = stock;
 		if (searchTerm) {
-			const lowerTerm = searchTerm.toLowerCase();
-			filtered = stock.filter((item) => {
-				const nomeMatch = item.nome?.toLowerCase().includes(lowerTerm);
-				const assocMatch = item.associacao_material
-					?.toLowerCase()
-					.includes(lowerTerm);
-				return nomeMatch || assocMatch;
-			});
+			// Pedido 006: busca tolerante a acento/espaço/pontuação e 1 letra errada
+			// ("Couchê" encontra "Couche", tirar o hífen não zera o resultado).
+			filtered = stock.filter(
+				(item) =>
+					Utils.matchesSearch(searchTerm, item.nome) ||
+					Utils.matchesSearch(searchTerm, item.associacao_material)
+			);
 		}
 		return filtered;
 	}, [stock, searchTerm]);

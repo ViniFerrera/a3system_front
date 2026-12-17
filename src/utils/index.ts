@@ -87,6 +87,56 @@ export const Utils = {
         const clean = value.replace(/^\d+_/, '');
         return clean === '-' ? '' : clean;
     },
+
+    // ─── Pedido 006: busca tolerante (acento, espaço, pontuação, 1 letra errada) ──
+    /** Canoniza: tira acento, caixa, espaço e pontuação. "Couchê" → "couche". */
+    normalizeSearch: (s?: string) =>
+        (s || '')
+            .normalize('NFD')
+            .replace(/[̀-ͯ]/g, '') // marcas de acento (combining diacritics)
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, ''),
+
+    /** Distância de Levenshtein — base da tolerância a 1 erro de digitação. */
+    levenshtein: (a: string, b: string): number => {
+        const m = a.length, n = b.length;
+        if (!m) return n;
+        if (!n) return m;
+        let prev = Array.from({ length: n + 1 }, (_, i) => i);
+        let cur = new Array(n + 1);
+        for (let i = 1; i <= m; i++) {
+            cur[0] = i;
+            for (let j = 1; j <= n; j++) {
+                const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+                cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+            }
+            [prev, cur] = [cur, prev];
+        }
+        return prev[n];
+    },
+
+    /**
+     * Casa `termo` com `candidato` ignorando acento/espaço/pontuação e tolerando
+     * ~1 erro de digitação (estilo WhatsApp). Base de toda a busca do sistema.
+     * "Andre"/"André", "BR Condos"/"BrCondos", "Couche"/"Couchê" casam; "Andte"
+     * casa com "André" por proximidade.
+     */
+    matchesSearch: (termo?: string, candidato?: string): boolean => {
+        const t = Utils.normalizeSearch(termo);
+        if (!t) return true; // termo vazio não filtra nada
+        const c = Utils.normalizeSearch(candidato);
+        if (!c) return false;
+        if (c.includes(t)) return true;
+        if (t.length < 3) return false; // curto demais p/ fuzzy sem trazer lixo
+        // Janela deslizante (tamanho do termo ±1) comparada por Levenshtein ≤ 1.
+        for (let i = 0; i < c.length; i++) {
+            for (const w of [t.length - 1, t.length, t.length + 1]) {
+                if (w <= 0 || i + w > c.length) continue;
+                if (Utils.levenshtein(t, c.substr(i, w)) <= 1) return true;
+            }
+        }
+        return false;
+    },
     formatCurrency: (value: number) => { return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value); },
     formatDateTime: (dateString?: string) => {
         if (!dateString) return '-';

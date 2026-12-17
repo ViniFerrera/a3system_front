@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef, useLayoutEffect, useCallba
 import { createPortal } from "react-dom";
 import { ChevronDown, Search, AlertCircle } from "lucide-react";
 import { Client } from "@/types";
+import { Utils } from "@/utils";
 
 // COMPONENTE SEARCHABLE SELECT (MANTIDO IGUAL)
 // Vive em arquivo próprio porque hoje é usado em duas vistas: a barra de
@@ -75,17 +76,17 @@ export const SearchableSelect = ({
 	}, []);
 
 	const filteredOptions = useMemo(() => {
-		const term = search.toLowerCase();
+		// Pedido 006: busca tolerante a acento/espaço/pontuação e 1 letra errada.
 		if (fullClients) {
 			return fullClients
 				.filter(
 					(c) =>
-						c.nome.toLowerCase().includes(term) ||
-						(c.telefone || "").includes(term)
+						Utils.matchesSearch(search, c.nome) ||
+						Utils.matchesSearch(search, c.telefone)
 				)
 				.map((c) => ({ id: Number(c.id), label: c.nome }));
 		}
-		return options.filter((o) => o.label.toLowerCase().includes(term));
+		return options.filter((o) => Utils.matchesSearch(search, o.label));
 	}, [search, options, fullClients]);
 
 	return (

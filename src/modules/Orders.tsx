@@ -427,6 +427,27 @@ export const OrderModule = ({
 		await aplicarStatus(alvo, { status_pagamento: "PAGO" }, data);
 	}, [baixaOrder, baixaData, aplicarStatus]);
 
+	// Pedido 006: no cadastro rápido, sugere clientes já existentes parecidos
+	// (nome/telefone, tolerando acento/espaço/grafia/1 letra) para evitar
+	// duplicado antes de criar outro.
+	const clientesParecidos = useMemo(() => {
+		const nome = (quickClientData.nome || "").trim();
+		if (nome.length < 3) return [];
+		return clients
+			.filter(
+				(c) =>
+					Utils.matchesSearch(nome, c.nome) ||
+					(!!quickClientData.telefone &&
+						Utils.matchesSearch(quickClientData.telefone, c.telefone))
+			)
+			.slice(0, 4);
+	}, [clients, quickClientData.nome, quickClientData.telefone]);
+
+	const usarClienteExistente = (c: Client) => {
+		setClienteRapidoCriado({ id: Number(c.id), nonce: Date.now() });
+		setIsQuickClientOpen(false);
+	};
+
 	// SALVAR CONFIG DE TAXA
 	const handleSaveConfig = async () => {
 		try {
@@ -868,6 +889,34 @@ export const OrderModule = ({
 							}
 						/>
 					</div>
+					{/* Pedido 006: evita duplicado — sugere cliente já cadastrado parecido. */}
+					{clientesParecidos.length > 0 && (
+						<div className='rounded-lg border border-amber-200 bg-amber-50 p-2.5'>
+							<p className='text-2xs font-bold text-amber-800 mb-1.5'>
+								Já existe cliente parecido — use o existente para não duplicar:
+							</p>
+							<div className='space-y-1'>
+								{clientesParecidos.map((c) => (
+									<button
+										key={c.id}
+										type='button'
+										onClick={() => usarClienteExistente(c)}
+										className='w-full flex items-center justify-between gap-2 text-left px-2 py-1 rounded-md bg-white border border-amber-200 hover:border-amber-300 hover:bg-amber-100/50 transition'
+									>
+										<span className='text-xs font-semibold text-slate-700 truncate'>
+											{c.nome}
+											{c.telefone && (
+												<span className='text-slate-400 font-normal'> · {c.telefone}</span>
+											)}
+										</span>
+										<span className='text-[10px] font-bold text-amber-700 flex-shrink-0'>
+											Usar este
+										</span>
+									</button>
+								))}
+							</div>
+						</div>
+					)}
 					<div className='flex justify-end pt-2'>
 						<button
 							onClick={handleQuickClientSave}
