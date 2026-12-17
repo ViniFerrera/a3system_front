@@ -67,6 +67,9 @@ export const OrderModule = ({
 	const [isQuickClientOpen, setIsQuickClientOpen] = useState(false);
 	const [isPresetManagerOpen, setIsPresetManagerOpen] = useState(false);
 	const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
+	// Pedido 008: prompt de data ao marcar PAGO pela lista.
+	const [baixaOrder, setBaixaOrder] = useState<Order | null>(null);
+	const [baixaData, setBaixaData] = useState("");
 	const [expandedOrcamentoId, setExpandedOrcamentoId] = useState<number | null>(null);
 	const [machinesList, setMachinesList] = useState<Machine[]>(machinery);
 	const [isRefreshing, setIsRefreshing] = useState(false);
@@ -347,7 +350,7 @@ export const OrderModule = ({
 		}
 	}, [confirm, setOrcamentos, toast]);
 
-	const updateStatus = useCallback(async (order: Order, updates: Partial<Order>) => {
+	const aplicarStatus = useCallback(async (order: Order, updates: Partial<Order>, dataPagamentoOverride?: string) => {
 		if (updates.status === "CONCLUIDA" && order.status !== "CONCLUIDA") {
 			const ok = await confirm({
 				title: `Concluir a ordem #${order.id}?`,
@@ -372,8 +375,9 @@ export const OrderModule = ({
 			if (updates.status === "CONCLUIDA" && order.status !== "CONCLUIDA") {
 				finalUpdates.data_conclusao = Utils.localIsoNow();
 			}
-			// Idem para data_pagamento: só grava ao ENTRAR em PAGO; ao sair,
-			// limpa para não reaproveitar uma data velha num pagamento futuro.
+			// data_pagamento: só grava ao ENTRAR em PAGO. Pedido 008 — usa a data
+			// informada na baixa (padrão hoje, podendo ser retroativa); sem override,
+			// cai em hoje. Ao sair de PAGO, limpa.
 			// O `undefined` aqui não é cosmético: `order` (com o data_pagamento
 			// antigo) é espalhado no body do PUT abaixo ANTES de finalUpdates. Sem
 			// isto, esse valor velho seria reenviado como valor explícito, e o
@@ -381,7 +385,7 @@ export const OrderModule = ({
 			// "saiu de PAGO" — ou seja, removê-la reintroduziria o bug de datas
 			// obsoletas que essa coluna existe para evitar.
 			if (updates.status_pagamento === "PAGO" && order.status_pagamento !== "PAGO") {
-				finalUpdates.data_pagamento = Utils.localIsoNow();
+				finalUpdates.data_pagamento = dataPagamentoOverride || Utils.localIsoNow();
 			} else if (updates.status_pagamento && updates.status_pagamento !== "PAGO" && order.status_pagamento === "PAGO") {
 				finalUpdates.data_pagamento = undefined;
 			}
@@ -401,6 +405,27 @@ export const OrderModule = ({
 			loading.hide();
 		}
 	}, [confirm, loading, toast, setOrders, onStockUpdate]);
+
+	// Pedido 008: marcar PAGO pela lista abre o prompt de data do pagamento
+	// (padrão hoje, editável/retroativa) antes de aplicar — assim a receita entra
+	// no período em que o dinheiro caiu, não na data da baixa. Demais mudanças de
+	// status aplicam direto.
+	const updateStatus = useCallback(async (order: Order, updates: Partial<Order>) => {
+		if (updates.status_pagamento === "PAGO" && order.status_pagamento !== "PAGO") {
+			setBaixaOrder(order);
+			setBaixaData(Utils.localIsoNow().slice(0, 10));
+			return;
+		}
+		await aplicarStatus(order, updates);
+	}, [aplicarStatus]);
+
+	const confirmarBaixa = useCallback(async () => {
+		if (!baixaOrder) return;
+		const alvo = baixaOrder;
+		const data = baixaData;
+		setBaixaOrder(null);
+		await aplicarStatus(alvo, { status_pagamento: "PAGO" }, data);
+	}, [baixaOrder, baixaData, aplicarStatus]);
 
 	// SALVAR CONFIG DE TAXA
 	const handleSaveConfig = async () => {
@@ -735,6 +760,46 @@ export const OrderModule = ({
 							className='bg-indigo-600 text-white px-4 py-2 rounded-[10px] font-bold text-sm'
 						>
 							Salvar Configuração
+						</button>
+					</div>
+				</div>
+			</Modal>
+
+			{/* MODAL DATA DO PAGAMENTO (baixa rápida — Pedido 008) */}
+			<Modal
+				isOpen={!!baixaOrder}
+				onClose={() => setBaixaOrder(null)}
+				title={baixaOrder ? `Marcar ordem #${baixaOrder.id} como paga` : "Marcar como paga"}
+				size='sm'
+			>
+				<div className='space-y-4'>
+					<div>
+						<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>
+							Data do pagamento
+						</label>
+						<input
+							type='date'
+							className='w-full border border-slate-200 p-2.5 rounded-[10px]'
+							value={baixaData}
+							onChange={(e) => setBaixaData(e.target.value)}
+						/>
+						<p className='text-2xs text-slate-400 mt-1'>
+							A receita entra no período desta data. Padrão: hoje. Pode ser
+							retroativa (ex.: pagamento que caiu em outro mês).
+						</p>
+					</div>
+					<div className='flex justify-end gap-2 pt-2'>
+						<button
+							onClick={() => setBaixaOrder(null)}
+							className='px-4 py-2 rounded-[10px] font-bold text-sm text-slate-600 hover:bg-slate-100'
+						>
+							Cancelar
+						</button>
+						<button
+							onClick={confirmarBaixa}
+							className='bg-indigo-600 text-white px-4 py-2 rounded-[10px] font-bold text-sm'
+						>
+							Marcar como paga
 						</button>
 					</div>
 				</div>

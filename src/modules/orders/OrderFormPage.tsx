@@ -161,7 +161,7 @@ export const OrderFormPage = ({
 					anexos: parseAnexos(editingOrder),
 					taxa_extra: editingOrder.taxa_extra || 0,
 			  }
-			: { ...DEFAULT_NEW_ORDER, data: Utils.localIsoNow() }
+			: { ...DEFAULT_NEW_ORDER, data: Utils.localIsoNow(), data_pagamento: Utils.localIsoNow() }
 	);
 
 	// Itens da ordem em edição. Fonte única da grade — substitui o antigo par
@@ -326,16 +326,15 @@ export const OrderFormPage = ({
 		dataPayload.append("status", editingOrder ? editingOrder.status : "ABERTA");
 		const novoStatusPagamento = formData.status_pagamento || "NAO_PAGO";
 		dataPayload.append("status_pagamento", novoStatusPagamento);
-		// Data de pagamento: só relevante ao EDITAR uma ordem existente que está
-		// transicionando de/para PAGO pelo formulário completo. Ordem nova PAGO
-		// já é resolvida pelo backend (data_pagamento = data de criação).
-		if (editingOrder) {
-			const pagamentoAnterior = editingOrder.status_pagamento;
-			if (novoStatusPagamento === "PAGO" && pagamentoAnterior !== "PAGO") {
-				dataPayload.append("data_pagamento", Utils.localIsoNow());
-			} else if (novoStatusPagamento !== "PAGO" && pagamentoAnterior === "PAGO") {
-				dataPayload.append("data_pagamento", "");
-			}
+		// Pedido 008: a data do pagamento é escolhida no formulário (padrão hoje,
+		// editável e retroativa) e pode ser corrigida depois sem desfazer a baixa.
+		// Enviamos sempre que PAGO (vale p/ ordem nova e edição); ao sair de PAGO,
+		// limpamos. A receita passa a contar no período desta data (DATA_EFETIVA).
+		if (novoStatusPagamento === "PAGO") {
+			const dp = (formData.data_pagamento || "").slice(0, 10);
+			dataPayload.append("data_pagamento", dp || Utils.localIsoNow());
+		} else {
+			dataPayload.append("data_pagamento", "");
 		}
 		dataPayload.append("forma_pagamento", formData.forma_pagamento || "");
 		dataPayload.append("taxa_extra", String(formData.taxa_extra || 0));
@@ -625,18 +624,45 @@ export const OrderFormPage = ({
 								<Select
 									id='ordem-status-pag'
 									value={formData.status_pagamento || "NAO_PAGO"}
-									onChange={(e) =>
-										setFormData({
-											...formData,
-											status_pagamento: e.target.value as any,
-										})
-									}
+									onChange={(e) => {
+										const novo = e.target.value;
+										setFormData((prev) => ({
+											...prev,
+											status_pagamento: novo as any,
+											// Pedido 008: ao entrar em PAGO sem data, pré-preenche
+											// com hoje (editável logo ao lado).
+											data_pagamento:
+												novo === "PAGO" && !prev.data_pagamento
+													? Utils.localIsoNow()
+													: prev.data_pagamento,
+										}));
+									}}
 								>
 									<option value='NAO_PAGO'>Não Pago</option>
 									<option value='PARCIAL'>Parcial</option>
 									<option value='PAGO'>Pago</option>
 								</Select>
 							</div>
+							{/* Pedido 008: data real do pagamento (padrão hoje, editável e
+							    retroativa). A receita entra no período desta data. */}
+							{formData.status_pagamento === "PAGO" && (
+								<div>
+									<label className={rotulo} htmlFor='ordem-data-pag'>
+										Data do pagamento
+									</label>
+									<Input
+										id='ordem-data-pag'
+										type='date'
+										value={(formData.data_pagamento || "").slice(0, 10)}
+										onChange={(e) =>
+											setFormData({
+												...formData,
+												data_pagamento: e.target.value,
+											})
+										}
+									/>
+								</div>
+							)}
 							<div>
 								<label className={rotulo} htmlFor='ordem-forma-pag'>
 									Forma de pagamento
