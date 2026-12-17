@@ -60,6 +60,15 @@ export interface OrderItem {
 	maquina_id?: number;
 }
 
+// Pedidos 003/004: um recebimento de uma ordem (parte do pagamento, numa forma).
+export interface Recebimento {
+	id?: number;
+	data?: string;
+	valor: number;
+	forma?: string;
+	taxa?: number;
+}
+
 export interface Order {
 	id?: number;
 	cliente_id: number;
@@ -76,6 +85,10 @@ export interface Order {
 	data: string;
 	data_conclusao?: string;
 	data_pagamento?: string;
+	// Pedidos 003/004: recebimentos (parcial + múltiplas formas) e derivados.
+	recebimentos?: Recebimento[];
+	valor_recebido?: number;
+	valor_restante?: number;
 	anexos: string[];
 	nota_fiscal?: boolean;
 	// Campos de ordem institucional (escola/empresa). NULL em ordem normal.

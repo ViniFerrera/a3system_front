@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
-import { ArrowLeft, Plus } from "lucide-react";
+import { ArrowLeft, Plus, X } from "lucide-react";
 import { Order, Client, PriceRule } from "@/types";
 import { Utils } from "@/utils";
 import { api } from "@/services/api";
@@ -162,6 +162,12 @@ export const OrderFormPage = ({
 					taxa_extra: editingOrder.taxa_extra || 0,
 			  }
 			: { ...DEFAULT_NEW_ORDER, data: Utils.localIsoNow(), data_pagamento: Utils.localIsoNow() }
+	);
+
+	// Pedidos 003/004: ordem já paga com mais de 1 recebimento abre o editor de
+	// formas divididas; senão, o fluxo simples (uma forma + data).
+	const [pagamentoDividido, setPagamentoDividido] = useState(
+		() => !!(editingOrder?.recebimentos && editingOrder.recebimentos.length > 1)
 	);
 
 	// Itens da ordem em edição. Fonte única da grade — substitui o antigo par
@@ -339,6 +345,30 @@ export const OrderFormPage = ({
 		dataPayload.append("forma_pagamento", formData.forma_pagamento || "");
 		dataPayload.append("taxa_extra", String(formData.taxa_extra || 0));
 		dataPayload.append("nota_fiscal", String(formData.nota_fiscal || false));
+
+		// Pedidos 003/004: os recebimentos são a fonte da verdade do pagamento. O
+		// backend deriva status/forma/data deles. PAGO simples = 1 recebimento com
+		// o total; PAGO dividido ou PARCIAL = as linhas do editor; NÃO PAGO = vazio.
+		const dpBase = (formData.data_pagamento || Utils.localIsoNow()).slice(0, 10);
+		let recebimentosPayload: { data: string; valor: number; forma: string }[] = [];
+		if (novoStatusPagamento === "PAGO" && !pagamentoDividido) {
+			recebimentosPayload = [{ data: dpBase, valor: total, forma: formData.forma_pagamento || "" }];
+		} else if (novoStatusPagamento === "PAGO" || novoStatusPagamento === "PARCIAL") {
+			recebimentosPayload = (formData.recebimentos || [])
+				.map((r) => ({
+					data: (r.data || dpBase).slice(0, 10),
+					valor: Number(r.valor) || 0,
+					forma: r.forma || "",
+				}))
+				.filter((r) => r.valor > 0);
+		}
+		// Guarda: uma ordem PARCIAL antiga "a conferir" (sem recebimentos lançados)
+		// não deve virar NÃO PAGO só por ser salva sem mexer no pagamento. Nesse
+		// caso não enviamos `recebimentos` e o backend preserva o status atual.
+		const enviarRecebimentos = !(novoStatusPagamento === "PARCIAL" && recebimentosPayload.length === 0);
+		if (enviarRecebimentos) {
+			dataPayload.append("recebimentos", JSON.stringify(recebimentosPayload));
+		}
 
 		// Envia datetime completo com hora local (BRT) para evitar +3h no servidor UTC
 		const dateValue = editingOrder
@@ -737,7 +767,72 @@ export const OrderFormPage = ({
 						</div>
 					</section>
 
-					{/* DESCRIÇÃO */}
+					{/* RECEBIMENTOS (Pedidos 003/004): parcial + múltiplas formas */}
+						{formData.status_pagamento !== "NAO_PAGO" && (() => {
+							const status = formData.status_pagamento;
+							const recs = formData.recebimentos || [];
+							const recebido = recs.reduce((s, r) => s + (Number(r.valor) || 0), 0);
+							const restante = Math.max(0, (total || 0) - recebido);
+							const mostrarEditor = status === "PARCIAL" || (status === "PAGO" && pagamentoDividido);
+							const setRecs = (novos: any[]) => setFormData((prev) => ({ ...prev, recebimentos: novos }));
+							const updRec = (i: number, campo: string, val: any) =>
+								setRecs(recs.map((r, idx) => (idx === i ? { ...r, [campo]: val } : r)));
+							return (
+								<section className={secao}>
+									<div className='flex items-center justify-between'>
+										<span className={rotulo}>Recebimentos</span>
+										{status === "PAGO" && (
+											<button
+												type='button'
+												onClick={() => {
+													const novo = !pagamentoDividido;
+													setPagamentoDividido(novo);
+													if (novo && recs.length === 0) {
+														setRecs([{ data: (formData.data_pagamento || Utils.localIsoNow()).slice(0, 10), valor: total || 0, forma: formData.forma_pagamento || "PIX" }]);
+													}
+												}}
+												className='text-2xs font-bold text-primary-600 hover:text-primary-700'
+											>
+												{pagamentoDividido ? "— usar uma forma só" : "+ dividir em mais de uma forma"}
+											</button>
+										)}
+									</div>
+									{mostrarEditor && (
+										<div className='mt-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2'>
+											{recs.map((r, i) => (
+												<div key={i} className='flex items-center gap-2'>
+													<Input type='date' className='w-36' value={(r.data || "").slice(0, 10)} onChange={(e) => updRec(i, "data", e.target.value)} />
+													<Input type='number' className='num w-28' placeholder='Valor' value={r.valor ?? ""} onChange={(e) => updRec(i, "valor", Number(e.target.value))} />
+													<Select value={r.forma || ""} onChange={(e) => updRec(i, "forma", e.target.value)}>
+														<option value=''>Forma...</option>
+														<option value='DINHEIRO'>Dinheiro</option>
+														<option value='PIX'>PIX</option>
+														<option value='DEBITO'>Cartão de Débito</option>
+														<option value='CREDITO'>Cartão de Crédito</option>
+													</Select>
+													<button type='button' onClick={() => setRecs(recs.filter((_, idx) => idx !== i))} className='p-1.5 text-slate-400 hover:text-red-600 rounded-lg'>
+														<X className='w-4 h-4' />
+													</button>
+												</div>
+											))}
+											<button
+												type='button'
+												onClick={() => setRecs([...recs, { data: Utils.localIsoNow().slice(0, 10), valor: restante > 0 ? restante : 0, forma: formData.forma_pagamento || "PIX" }])}
+												className='text-2xs font-bold text-primary-600 hover:text-primary-700'
+											>
+												+ Adicionar recebimento
+											</button>
+											<div className='flex justify-end gap-4 text-xs pt-1.5 border-t border-slate-200'>
+												<span className='text-slate-500'>Recebido: <strong className='text-slate-700'>{Utils.formatCurrency(recebido)}</strong></span>
+												<span className={restante > 0.005 ? "text-amber-600" : "text-emerald-600"}>Restante: <strong>{Utils.formatCurrency(restante)}</strong></span>
+											</div>
+										</div>
+									)}
+								</section>
+							);
+						})()}
+
+						{/* DESCRIÇÃO */}
 					<section ref={refDescricao} className={secao}>
 						<label className={rotulo} htmlFor='ordem-descricao'>
 							Descrição

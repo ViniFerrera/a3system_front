@@ -67,9 +67,11 @@ export const OrderModule = ({
 	const [isQuickClientOpen, setIsQuickClientOpen] = useState(false);
 	const [isPresetManagerOpen, setIsPresetManagerOpen] = useState(false);
 	const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
-	// Pedido 008: prompt de data ao marcar PAGO pela lista.
+	// Pedidos 003/004/008: modal "Receber" (lança um recebimento pela lista).
 	const [baixaOrder, setBaixaOrder] = useState<Order | null>(null);
 	const [baixaData, setBaixaData] = useState("");
+	const [baixaValor, setBaixaValor] = useState(0);
+	const [baixaForma, setBaixaForma] = useState("PIX");
 	const [expandedOrcamentoId, setExpandedOrcamentoId] = useState<number | null>(null);
 	const [machinesList, setMachinesList] = useState<Machine[]>(machinery);
 	const [isRefreshing, setIsRefreshing] = useState(false);
@@ -406,26 +408,49 @@ export const OrderModule = ({
 		}
 	}, [confirm, loading, toast, setOrders, onStockUpdate]);
 
-	// Pedido 008: marcar PAGO pela lista abre o prompt de data do pagamento
-	// (padrão hoje, editável/retroativa) antes de aplicar — assim a receita entra
-	// no período em que o dinheiro caiu, não na data da baixa. Demais mudanças de
-	// status aplicam direto.
+	// Mudanças de status da ORDEM (concluir/cancelar/reabrir) aplicam direto.
+	// O pagamento agora é via recebimentos (Pedidos 003/004) — ver `receber`.
 	const updateStatus = useCallback(async (order: Order, updates: Partial<Order>) => {
-		if (updates.status_pagamento === "PAGO" && order.status_pagamento !== "PAGO") {
-			setBaixaOrder(order);
-			setBaixaData(Utils.localIsoNow().slice(0, 10));
-			return;
-		}
 		await aplicarStatus(order, updates);
 	}, [aplicarStatus]);
 
-	const confirmarBaixa = useCallback(async () => {
+	// Pedidos 003/004/008: "Receber" lança um recebimento (valor + forma + data,
+	// padrão = restante e hoje). O backend deriva o status pela soma e a receita
+	// entra no período da data informada. Não mexe no status da ordem.
+	const receber = useCallback((order: Order) => {
+		const restante =
+			order.valor_restante != null
+				? order.valor_restante
+				: Math.max(0, (order.total || 0) - (order.valor_recebido || 0));
+		setBaixaOrder(order);
+		setBaixaData(Utils.localIsoNow().slice(0, 10));
+		setBaixaValor(restante > 0 ? Number(restante.toFixed(2)) : order.total || 0);
+		setBaixaForma(order.forma_pagamento && order.forma_pagamento !== "MISTO" ? order.forma_pagamento : "PIX");
+	}, []);
+
+	const confirmarRecebimento = useCallback(async () => {
 		if (!baixaOrder) return;
 		const alvo = baixaOrder;
-		const data = baixaData;
 		setBaixaOrder(null);
-		await aplicarStatus(alvo, { status_pagamento: "PAGO" }, data);
-	}, [baixaOrder, baixaData, aplicarStatus]);
+		if (!(baixaValor > 0)) {
+			toast.error("Informe um valor válido.");
+			return;
+		}
+		loading.show(`Registrando recebimento da ordem #${alvo.id}...`);
+		try {
+			const res = await api.post(`/orders/${alvo.id}/recebimentos`, {
+				valor: baixaValor,
+				forma: baixaForma,
+				data: baixaData,
+			});
+			const atualizada = sanitizeOrderResponse({ ...alvo, ...res.data });
+			setOrders((prev: Order[]) => prev.map((o) => (o.id === alvo.id ? atualizada : o)));
+		} catch {
+			toast.error("Erro ao registrar recebimento.");
+		} finally {
+			loading.hide();
+		}
+	}, [baixaOrder, baixaValor, baixaForma, baixaData, loading, toast, setOrders]);
 
 	// Pedido 006: no cadastro rápido, sugere clientes já existentes parecidos
 	// (nome/telefone, tolerando acento/espaço/grafia/1 letra) para evitar
@@ -740,6 +765,7 @@ export const OrderModule = ({
 					onEditOrder={abrirFormulario}
 					onDelete={handleDelete}
 					onUpdateStatus={updateStatus}
+					onReceber={receber}
 					onRefresh={handleRefreshOrders}
 					onClearFilters={limparFiltros}
 					onOpenConfig={handleOpenConfig}
@@ -790,7 +816,7 @@ export const OrderModule = ({
 			<Modal
 				isOpen={!!baixaOrder}
 				onClose={() => setBaixaOrder(null)}
-				title={baixaOrder ? `Marcar ordem #${baixaOrder.id} como paga` : "Marcar como paga"}
+				title={baixaOrder ? `Receber — ordem #${baixaOrder.id}` : "Receber"}
 				size='sm'
 			>
 				<div className='space-y-4'>
@@ -809,6 +835,41 @@ export const OrderModule = ({
 							retroativa (ex.: pagamento que caiu em outro mês).
 						</p>
 					</div>
+					<div className='grid grid-cols-2 gap-3'>
+						<div>
+							<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>
+								Valor recebido (R$)
+							</label>
+							<input
+								type='number'
+								step='0.01'
+								className='num w-full border border-slate-200 p-2.5 rounded-[10px]'
+								value={baixaValor}
+								onChange={(e) => setBaixaValor(Number(e.target.value))}
+							/>
+						</div>
+						<div>
+							<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>
+								Forma
+							</label>
+							<select
+								className='w-full border border-slate-200 p-2.5 rounded-[10px] bg-white'
+								value={baixaForma}
+								onChange={(e) => setBaixaForma(e.target.value)}
+							>
+								<option value='DINHEIRO'>Dinheiro</option>
+								<option value='PIX'>PIX</option>
+								<option value='DEBITO'>Cartão de Débito</option>
+								<option value='CREDITO'>Cartão de Crédito</option>
+							</select>
+						</div>
+					</div>
+					{baixaOrder && (baixaOrder.valor_recebido || 0) > 0 && (
+						<p className='text-2xs text-slate-500'>
+							Já recebido: <strong>{Utils.formatCurrency(baixaOrder.valor_recebido || 0)}</strong> · Total:{" "}
+							<strong>{Utils.formatCurrency(baixaOrder.total || 0)}</strong>
+						</p>
+					)}
 					<div className='flex justify-end gap-2 pt-2'>
 						<button
 							onClick={() => setBaixaOrder(null)}
@@ -817,10 +878,10 @@ export const OrderModule = ({
 							Cancelar
 						</button>
 						<button
-							onClick={confirmarBaixa}
+							onClick={confirmarRecebimento}
 							className='bg-indigo-600 text-white px-4 py-2 rounded-[10px] font-bold text-sm'
 						>
-							Marcar como paga
+							Registrar recebimento
 						</button>
 					</div>
 				</div>

@@ -281,6 +281,7 @@ interface OrdersListProps {
 	onEditOrder: (order: Order) => void;
 	onDelete: (id: number) => void;
 	onUpdateStatus: (order: Order, updates: Partial<Order>) => void;
+	onReceber: (order: Order) => void;
 	onRefresh: () => void;
 	onClearFilters: () => void;
 	onOpenConfig: () => void;
@@ -325,6 +326,7 @@ export const OrdersList = ({
 	onEditOrder,
 	onDelete,
 	onUpdateStatus,
+	onReceber,
 	onRefresh,
 	onClearFilters,
 	onOpenConfig,
@@ -582,6 +584,7 @@ export const OrdersList = ({
 									onEdit={onEditOrder}
 									onDelete={onDelete}
 									onUpdateStatus={onUpdateStatus}
+									onReceber={onReceber}
 									onedriveConfig={onedriveConfig}
 								/>
 							) : (

@@ -13,6 +13,7 @@ import {
 	FolderOpen,
 	CheckCircle2,
 	XCircle,
+	DollarSign,
 } from "lucide-react";
 
 const STATUS_DOT: Record<string, string> = {
@@ -55,6 +56,7 @@ interface OrderRowProps {
 	onEdit: (order: Order) => void;
 	onDelete: (id: number) => void;
 	onUpdateStatus: (order: Order, updates: Partial<Order>) => void;
+	onReceber: (order: Order) => void;
 	onedriveConfig: { cid: string; folderPath: string } | null;
 }
 
@@ -71,6 +73,7 @@ export const OrderRow = React.memo(function OrderRow({
 	onEdit,
 	onDelete,
 	onUpdateStatus,
+	onReceber,
 	onedriveConfig,
 }: OrderRowProps) {
 	return (
@@ -292,30 +295,30 @@ export const OrderRow = React.memo(function OrderRow({
 												{Utils.formatCurrency(order.total)}
 											</span>
 										</div>
+										{(order.valor_recebido || 0) > 0 && (order.valor_restante || 0) > 0.005 && (
+											<div className='flex justify-between text-xs'>
+												<span className='text-slate-500'>Recebido:</span>
+												<span className='num font-bold text-emerald-600'>{Utils.formatCurrency(order.valor_recebido || 0)}</span>
+											</div>
+										)}
+										{(order.valor_restante || 0) > 0.005 && (
+											<div className='flex justify-between text-xs'>
+												<span className='text-slate-500'>Restante:</span>
+												<span className='num font-bold text-amber-600'>{Utils.formatCurrency(order.valor_restante || 0)}</span>
+											</div>
+										)}
 									</div>
-									{/* Ações */}
-									<div className='flex flex-col gap-2 pt-2 border-t border-slate-100'>
-										<div className='flex gap-1'>
-											{["PAGO", "PARCIAL", "NAO_PAGO"].map(
-												(btn) => (
-													<button
-														key={btn}
-														onClick={() =>
-															onUpdateStatus(order, {
-																status_pagamento: btn as any,
-															})
-														}
-														className={`flex-1 text-[9px] font-bold py-1 rounded border transition-colors ${
-															order.status_pagamento === btn
-																? "bg-slate-800 text-white"
-																: "text-slate-400 hover:bg-slate-100"
-														}`}
-													>
-														{btn.replace("_", " ")}
-													</button>
-												)
+									{/* Ações de pagamento (Pedidos 003/004) */}
+									<div className='flex items-center gap-2 pt-2 border-t border-slate-100'>
+										{order.status !== "CANCELADA" &&
+											(order.valor_restante == null || (order.valor_restante || 0) > 0.005) && (
+												<button
+													onClick={() => onReceber(order)}
+													className='flex items-center gap-1 px-2.5 py-1.5 bg-emerald-500 text-white text-2xs font-bold rounded-lg hover:bg-emerald-600 shadow-sm shadow-emerald-200 transition'
+												>
+													<DollarSign className='w-3.5 h-3.5' /> Receber
+												</button>
 											)}
-										</div>
 										<ReciboButton orderId={Number(order.id)} variant='inline' className='self-start' />
 									</div>
 								</div>
