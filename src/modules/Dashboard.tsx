@@ -20,7 +20,9 @@ import { ConcentrationCard } from "./dashboard/ConcentrationCard";
 import { RetentionCard } from "./dashboard/RetentionCard";
 
 type OrderStatusFilter = "CONCLUIDA" | "ABERTA" | "CANCELADA" | "ALL";
-type PeriodPreset = "mtd" | "30d" | "3m" | "6m" | "12m" | "custom";
+// "6m" não tem botão próprio — fica só para o recorte fixo do Volume × Receita
+// (ver last6Range). Os botões visíveis são Hoje/Ontem/Semana/Mês/12m/Personalizado.
+type PeriodPreset = "today" | "yesterday" | "week" | "mtd" | "6m" | "12m" | "custom";
 
 const CustomTooltip = ({ active, payload, label }: any) => {
 	if (!active || !payload?.length) return null;
@@ -50,11 +52,25 @@ const toLocalDate = (d: Date) =>
 const periodToDates = (preset: PeriodPreset) => {
 	const end = new Date();
 	const start = new Date();
-	if (preset === "mtd") start.setDate(1);
-	else if (preset === "30d") start.setDate(end.getDate() - 30);
-	else if (preset === "3m") start.setMonth(end.getMonth() - 3);
-	else if (preset === "6m") start.setMonth(end.getMonth() - 6);
-	else if (preset === "12m") start.setFullYear(end.getFullYear() - 1);
+	if (preset === "today") {
+		// start = end = hoje (sem mutação)
+	} else if (preset === "yesterday") {
+		start.setDate(start.getDate() - 1);
+		end.setDate(end.getDate() - 1);
+	} else if (preset === "week") {
+		// Semana corrente de segunda a domingo. getDay(): 0=dom..6=sáb.
+		const dia = start.getDay();
+		const ateSegunda = dia === 0 ? 6 : dia - 1;
+		start.setDate(start.getDate() - ateSegunda); // segunda-feira
+		end.setTime(start.getTime());
+		end.setDate(start.getDate() + 6); // domingo
+	} else if (preset === "mtd") {
+		start.setDate(1);
+	} else if (preset === "6m") {
+		start.setMonth(end.getMonth() - 6);
+	} else if (preset === "12m") {
+		start.setFullYear(end.getFullYear() - 1);
+	}
 	return { start: toLocalDate(start), end: toLocalDate(end) };
 };
 
@@ -241,7 +257,7 @@ export const DashboardModule = ({
 
 	// Recorte fixo dos últimos 12 meses, calculado uma vez (não depende do
 	// filtro de período acima) — é o que trava o card "Fluxo de Caixa Mensal"
-	// num histórico estável mesmo com o padrão de tela mudado para 30 dias.
+	// num histórico estável, qualquer que seja o período escolhido nos botões.
 	const last12Range = useMemo(() => periodToDates("12m"), []);
 	const historicoData = useMemo(
 		() => buildMonthlyData(last12Range.start, last12Range.end),
@@ -342,10 +358,10 @@ export const DashboardModule = ({
 	// ── UI helpers ────────────────────────────────────────────────────────────
 	const fmt = Utils.formatCurrency;
 	const periodPresets: { key: PeriodPreset; label: string }[] = [
+		{ key: "today", label: "Hoje" },
+		{ key: "yesterday", label: "Ontem" },
+		{ key: "week", label: "Semana atual" },
 		{ key: "mtd", label: "Mês atual" },
-		{ key: "30d", label: "30 dias" },
-		{ key: "3m", label: "3 meses" },
-		{ key: "6m", label: "6 meses" },
 		{ key: "12m", label: "12 meses" },
 		{ key: "custom", label: "Personalizado" },
 	];
@@ -451,7 +467,7 @@ export const DashboardModule = ({
 							<h4 className="text-sm sm:text-base font-bold text-slate-800">Fluxo de Caixa Mensal</h4>
 							<p className="text-2xs sm:text-xs text-slate-400 mt-0.5">
 								{/* Fixo nos últimos 12 meses — não segue o filtro de período
-								    acima, que agora nasce em "30 dias". */}
+								    acima, que nasce em "Mês atual". */}
 								{Utils.formatDate(last12Range.start)} → {Utils.formatDate(last12Range.end)}
 							</p>
 						</div>
