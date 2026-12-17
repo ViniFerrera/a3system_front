@@ -14,6 +14,7 @@ import { SuggestionCards } from "./SuggestionCards";
 import { ProgressRail, Etapa, EtapaId } from "./ProgressRail";
 import { OrderPreset, RecentItem } from "./presetTypes";
 import { EditableItem, toEditableItem, createEmptyItem } from "./itemOptions";
+import { ReciboButton } from "./ReciboButton";
 
 interface Machine {
 	id: number;
@@ -539,6 +540,13 @@ export const OrderFormPage = ({
 				<h2 className='text-base font-bold text-ink'>
 					{editingOrder ? `Editar ordem #${editingOrder.id}` : "Nova ordem"}
 				</h2>
+				{editingOrder && (
+					<ReciboButton
+						orderId={Number(editingOrder.id)}
+						variant='inline'
+						className='ml-auto'
+					/>
+				)}
 			</div>
 
 			<div className='grid grid-cols-1 lg:grid-cols-[168px_1fr] gap-x-6 gap-y-3 lg:flex-1 lg:min-h-0'>

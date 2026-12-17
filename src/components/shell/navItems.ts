@@ -1,6 +1,7 @@
 import {
 	LayoutDashboard, FileText, Users, Box, Settings, Printer, DollarSign,
 	Bot, Shield, HardDrive, Receipt, BarChart3, FileBarChart, Mail, School,
+	ClipboardList,
 } from "lucide-react";
 import React from "react";
 
@@ -27,6 +28,7 @@ export const NAV_ITEMS: NavItem[] = [
 	{ id: "users", icon: Shield, label: "Usuários", group: "Configuração" },
 	{ id: "db-security", icon: HardDrive, label: "Banco de Dados", group: "Configuração" },
 	{ id: "reports", icon: Mail, label: "Relatórios", group: "Configuração" },
+	{ id: "demandas", icon: ClipboardList, label: "Demandas", group: "Configuração" },
 ];
 
 export const NAV_GROUPS = ["Principal", "Operacional", "Configuração"] as const;

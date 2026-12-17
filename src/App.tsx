@@ -31,6 +31,7 @@ const NotaFiscalModule = lazy(() => import("@/modules/NotaFiscal").then((m) => (
 const DreModule = lazy(() => import("@/modules/Dre").then((m) => ({ default: m.DreModule })));
 const EstudoModule = lazy(() => import("@/modules/Estudo").then((m) => ({ default: m.EstudoModule })));
 const ReportSettingsModule = lazy(() => import("@/modules/ReportSettings").then((m) => ({ default: m.ReportSettingsModule })));
+const DemandasModule = lazy(() => import("@/modules/Demandas").then((m) => ({ default: m.DemandasModule })));
 const EscolaModule = lazy(() => import("@/modules/escola/Escola").then((m) => ({ default: m.EscolaModule })));
 
 // ─── Helpers de Auth ─────────────────────────────────────────────────────────
@@ -365,6 +366,7 @@ const AppInner = () => {
 								{painel("users", <UsersModule />)}
 								{painel("db-security", <DatabaseSecurityModule />)}
 								{painel("reports", <ReportSettingsModule />)}
+								{painel("demandas", <DemandasModule />)}
 							</Suspense>
 						)}
 					</div>

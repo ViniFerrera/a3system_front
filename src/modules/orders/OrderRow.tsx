@@ -1,5 +1,6 @@
 import React from "react";
 import { Badge } from "@/components/ui/Badge";
+import { ReciboButton } from "./ReciboButton";
 import { Utils } from "@/utils";
 import { Order } from "@/types";
 import {
@@ -181,6 +182,7 @@ export const OrderRow = React.memo(function OrderRow({
 								<Clock className='w-3.5 h-3.5' /> <span className='hidden sm:inline'>Reabrir</span>
 							</button>
 						)}
+						<ReciboButton orderId={Number(order.id)} variant='icon' />
 						<button
 							onClick={() => onEdit(order)}
 							className='p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-[6px] transition'
@@ -314,6 +316,7 @@ export const OrderRow = React.memo(function OrderRow({
 												)
 											)}
 										</div>
+										<ReciboButton orderId={Number(order.id)} variant='inline' className='self-start' />
 									</div>
 								</div>
 								<div className='bg-white p-4 rounded-[10px] border-l-4 border-blue-400 shadow-sm'>
