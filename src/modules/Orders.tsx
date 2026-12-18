@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Utils } from "@/utils";
-import { Order, Client, PriceRule, Orcamento } from "@/types";
+import { Order, Client, PriceRule, Orcamento, CartaoTaxas } from "@/types";
 import { OrderFilterPayload } from "@/components/shortcuts/shortcutTypes";
 import { api } from "@/services/api";
 import { useLoading } from "@/components/ui/LoadingOverlay";
@@ -23,6 +23,13 @@ interface Machine {
 	nome: string;
 	tipo: string;
 }
+
+// Pedido 007: fallback antes do carregamento da config do backend, e base para
+// "adicionar bandeira". O backend semeia a config real (chave `cartao_taxas`).
+const CARTAO_TAXAS_PADRAO: CartaoTaxas = {
+	bandeiras: [{ nome: "Padrão", ativo: true, debito: 0, credito: { "1": 0, "2": 0, "3": 0 } }],
+};
+const PARCELAS_CONFIG = [1, 2, 3, 4, 5, 6];
 
 export const OrderModule = ({
 	clients,
@@ -72,6 +79,13 @@ export const OrderModule = ({
 	const [baixaData, setBaixaData] = useState("");
 	const [baixaValor, setBaixaValor] = useState(0);
 	const [baixaForma, setBaixaForma] = useState("PIX");
+	// Pedido 002: seleção e modal de receber em lote.
+	const [selecionados, setSelecionados] = useState<Set<number>>(new Set());
+	const [loteModalOpen, setLoteModalOpen] = useState(false);
+	const [loteForma, setLoteForma] = useState("PIX");
+	const [loteData, setLoteData] = useState("");
+	const [loteBandeira, setLoteBandeira] = useState("");
+	const [loteParcelas, setLoteParcelas] = useState(1);
 	const [expandedOrcamentoId, setExpandedOrcamentoId] = useState<number | null>(null);
 	const [machinesList, setMachinesList] = useState<Machine[]>(machinery);
 	const [isRefreshing, setIsRefreshing] = useState(false);
@@ -86,8 +100,8 @@ export const OrderModule = ({
 	const toast = useToast();
 	const confirm = useConfirm();
 
-	// Configuração Taxa Débito
-	const [debitTaxPercent, setDebitTaxPercent] = useState(0);
+	// Pedido 007: config de taxas de cartão por bandeira × parcelas.
+	const [cartaoTaxas, setCartaoTaxas] = useState<CartaoTaxas>(CARTAO_TAXAS_PADRAO);
 
 	// Novo Cliente Rápido
 	const [quickClientData, setQuickClientData] = useState({
@@ -138,9 +152,16 @@ export const OrderModule = ({
 			.catch(console.error);
 
 		api
-			.get("/config/taxa_debito")
+			.get("/config/cartao_taxas")
 			.then((res) => {
-				if (res.data.value) setDebitTaxPercent(Number(res.data.value));
+				if (res.data.value) {
+					try {
+						const parsed = JSON.parse(res.data.value);
+						if (parsed?.bandeiras?.length) setCartaoTaxas(parsed);
+					} catch {
+						/* mantém o padrão se o JSON estiver inválido */
+					}
+				}
 			})
 			.catch(console.error);
 
@@ -452,6 +473,73 @@ export const OrderModule = ({
 		}
 	}, [baixaOrder, baixaValor, baixaForma, baixaData, loading, toast, setOrders]);
 
+	// Pedido 002: seleção em lote.
+	const toggleSelecionado = useCallback((id: number) => {
+		setSelecionados((prev) => {
+			const n = new Set(prev);
+			n.has(id) ? n.delete(id) : n.add(id);
+			return n;
+		});
+	}, []);
+	const definirSelecionados = useCallback((ids: number[]) => setSelecionados(new Set(ids)), []);
+	const abrirReceberLote = useCallback(() => {
+		setLoteData(Utils.localIsoNow().slice(0, 10));
+		setLoteForma("PIX");
+		setLoteBandeira(cartaoTaxas.bandeiras.filter((b) => b.ativo)[0]?.nome || "");
+		setLoteParcelas(1);
+		setLoteModalOpen(true);
+	}, [cartaoTaxas]);
+
+	const confirmarReceberLote = useCallback(async () => {
+		const ids = Array.from(selecionados);
+		if (ids.length === 0) return;
+		const ehCartao = loteForma === "DEBITO" || loteForma === "CREDITO";
+		const band =
+			cartaoTaxas.bandeiras.find((b) => b.nome === loteBandeira) ||
+			cartaoTaxas.bandeiras.filter((b) => b.ativo)[0];
+		const percentual = !ehCartao
+			? 0
+			: loteForma === "DEBITO"
+			? Number(band?.debito) || 0
+			: Number(band?.credito?.[String(loteParcelas)]) || 0;
+		setLoteModalOpen(false);
+		loading.show(`Recebendo ${ids.length} ordem(ns)...`);
+		try {
+			const res = await api.post("/orders/receber-lote", {
+				ids,
+				forma: loteForma,
+				data: loteData,
+				bandeira: ehCartao ? band?.nome || null : null,
+				parcelas: ehCartao ? (loteForma === "CREDITO" ? loteParcelas : 1) : null,
+				percentual: ehCartao ? percentual : null,
+			});
+			const atualizadas: Order[] = res.data?.atualizadas || [];
+			const porId = new Map(atualizadas.map((o) => [o.id, sanitizeOrderResponse(o)]));
+			setOrders((prev: Order[]) => prev.map((o) => porId.get(o.id!) || o));
+			setSelecionados(new Set());
+			toast.success(`${atualizadas.length} ordem(ns) recebida(s) em lote.`);
+		} catch {
+			toast.error("Erro ao receber em lote.");
+		} finally {
+			loading.hide();
+		}
+	}, [selecionados, loteForma, loteData, loteBandeira, loteParcelas, cartaoTaxas, loading, toast, setOrders]);
+
+	// Resumo da seleção para o modal de lote (qtd, soma do restante, clientes).
+	const loteResumo = useMemo(() => {
+		const sel = orders.filter((o) => selecionados.has(Number(o.id)));
+		const soma = sel.reduce(
+			(acc, o) =>
+				acc +
+				(o.valor_restante != null
+					? o.valor_restante
+					: Math.max(0, (o.total || 0) - (o.valor_recebido || 0))),
+			0
+		);
+		const clientes = Array.from(new Set(sel.map((o) => o.cliente_nome)));
+		return { count: sel.length, soma, clientes };
+	}, [orders, selecionados]);
+
 	// Pedido 006: no cadastro rápido, sugere clientes já existentes parecidos
 	// (nome/telefone, tolerando acento/espaço/grafia/1 letra) para evitar
 	// duplicado antes de criar outro.
@@ -473,14 +561,32 @@ export const OrderModule = ({
 		setIsQuickClientOpen(false);
 	};
 
+	// Pedido 007: edição da matriz de bandeiras × parcelas no modal de Taxas.
+	const atualizarBandeira = (i: number, patch: Partial<CartaoTaxas["bandeiras"][number]>) =>
+		setCartaoTaxas((prev) => ({
+			bandeiras: prev.bandeiras.map((b, idx) => (idx === i ? { ...b, ...patch } : b)),
+		}));
+	const atualizarCredito = (i: number, parcela: number, valor: number) =>
+		setCartaoTaxas((prev) => ({
+			bandeiras: prev.bandeiras.map((b, idx) =>
+				idx === i ? { ...b, credito: { ...b.credito, [String(parcela)]: valor } } : b
+			),
+		}));
+	const adicionarBandeira = () =>
+		setCartaoTaxas((prev) => ({
+			bandeiras: [...prev.bandeiras, { nome: "Nova bandeira", ativo: true, debito: 0, credito: { "1": 0, "2": 0, "3": 0 } }],
+		}));
+	const removerBandeira = (i: number) =>
+		setCartaoTaxas((prev) => ({ bandeiras: prev.bandeiras.filter((_, idx) => idx !== i) }));
+
 	// SALVAR CONFIG DE TAXA
 	const handleSaveConfig = async () => {
 		try {
 			await api.post("/config", {
-				key: "taxa_debito",
-				value: String(debitTaxPercent),
+				key: "cartao_taxas",
+				value: JSON.stringify(cartaoTaxas),
 			});
-			toast.success("Taxa salva com sucesso.");
+			toast.success("Taxas de cartão salvas com sucesso.");
 			setIsConfigModalOpen(false);
 		} catch (err) {
 			toast.error("Erro ao salvar a configuração.");
@@ -694,7 +800,7 @@ export const OrderModule = ({
 	// Os três diálogos auxiliares abrem POR CIMA da página; enquanto um deles
 	// estiver aberto, os atalhos do formulário ficam congelados.
 	const atalhosBloqueados =
-		isQuickClientOpen || isPresetManagerOpen || isConfigModalOpen;
+		isQuickClientOpen || isPresetManagerOpen || isConfigModalOpen || loteModalOpen;
 
 	return (
 		<div className='flex flex-col space-y-4 sm:space-y-6 pb-12'>
@@ -707,7 +813,7 @@ export const OrderModule = ({
 					priceTable={priceTable}
 					machines={machinesList}
 					presets={presets}
-					debitTaxPercent={debitTaxPercent}
+					cartaoTaxas={cartaoTaxas}
 					onCancel={aoCancelarFormulario}
 					onSaved={aoSalvar}
 					onSavedAndNew={aoSalvarENova}
@@ -737,6 +843,10 @@ export const OrderModule = ({
 					clients={clients}
 					filteredOrders={filteredOrders}
 					paginatedOrders={paginatedOrders}
+					selecionados={selecionados}
+					onToggleSelecionado={toggleSelecionado}
+					onSetSelecionados={definirSelecionados}
+					onReceberLote={abrirReceberLote}
 					summary={summary}
 					uniqueServices={uniqueServices}
 					filterStart={filterStart}
@@ -778,30 +888,83 @@ export const OrderModule = ({
 				/>
 			)}
 
-			{/* MODAL CONFIGURAÇÃO TAXA */}
+			{/* MODAL CONFIGURAÇÃO TAXAS DE CARTÃO (Pedido 007) */}
 			<Modal
 				isOpen={isConfigModalOpen}
 				onClose={() => setIsConfigModalOpen(false)}
-				title='Configuração de Taxas'
-				size='sm'
+				title='Taxas de cartão por bandeira'
+				size='lg'
 			>
 				<div className='space-y-4'>
-					<div>
-						<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>
-							Taxa Cartão de Débito (%)
-						</label>
-						<input
-							type='number'
-							className='w-full border border-slate-200 p-2.5 rounded-[10px]'
-							value={debitTaxPercent}
-							onChange={(e) => setDebitTaxPercent(Number(e.target.value))}
-						/>
-						<p className='text-2xs text-slate-400 mt-1'>
-							Essa porcentagem será aplicada automaticamente ao total quando a
-							forma de pagamento for "Cartão de Débito".
-						</p>
+					<p className='text-2xs text-slate-400'>
+						Percentuais aplicados automaticamente sobre o valor (após desconto) quando a
+						forma de pagamento for cartão. O débito usa 1 percentual; o crédito varia por
+						parcela. Bandeiras inativas não aparecem na ordem.
+					</p>
+					<div className='space-y-3 max-h-[55vh] overflow-y-auto pr-1'>
+						{cartaoTaxas.bandeiras.map((b, i) => (
+							<div key={i} className='rounded-xl border border-slate-200 p-3 space-y-2.5 bg-slate-50/40'>
+								<div className='flex items-center gap-2'>
+									<input
+										className='flex-1 border border-slate-200 p-2 rounded-[10px] font-semibold text-sm'
+										value={b.nome}
+										onChange={(e) => atualizarBandeira(i, { nome: e.target.value })}
+										placeholder='Nome da bandeira'
+									/>
+									<button
+										type='button'
+										onClick={() => atualizarBandeira(i, { ativo: !b.ativo })}
+										className={`px-2.5 h-9 rounded-[10px] text-xs font-bold transition ${
+											b.ativo ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"
+										}`}
+									>
+										{b.ativo ? "Ativa" : "Inativa"}
+									</button>
+									<button
+										type='button'
+										onClick={() => removerBandeira(i)}
+										className='px-2.5 h-9 rounded-[10px] text-xs font-bold bg-red-50 text-red-600 hover:bg-red-100'
+									>
+										Remover
+									</button>
+								</div>
+								<div className='flex flex-wrap items-end gap-3'>
+									<label className='text-2xs font-bold text-slate-500 uppercase'>
+										Débito (%)
+										<input
+											type='number'
+											className='mt-1 block w-24 border border-slate-200 p-2 rounded-[10px] num'
+											value={b.debito}
+											onChange={(e) => atualizarBandeira(i, { debito: Number(e.target.value) })}
+										/>
+									</label>
+									<div className='flex-1'>
+										<span className='text-2xs font-bold text-slate-500 uppercase'>Crédito por parcela (%)</span>
+										<div className='mt-1 flex flex-wrap gap-2'>
+											{PARCELAS_CONFIG.map((p) => (
+												<label key={p} className='text-center'>
+													<span className='block text-2xs text-slate-400'>{p}x</span>
+													<input
+														type='number'
+														className='block w-16 border border-slate-200 p-2 rounded-[10px] num text-sm'
+														value={b.credito?.[String(p)] ?? ""}
+														onChange={(e) => atualizarCredito(i, p, Number(e.target.value))}
+													/>
+												</label>
+											))}
+										</div>
+									</div>
+								</div>
+							</div>
+						))}
 					</div>
-					<div className='flex justify-end pt-2'>
+					<div className='flex justify-between items-center pt-2'>
+						<button
+							onClick={adicionarBandeira}
+							className='text-xs font-bold text-primary-600 hover:text-primary-700'
+						>
+							+ Adicionar bandeira
+						</button>
 						<button
 							onClick={handleSaveConfig}
 							className='bg-indigo-600 text-white px-4 py-2 rounded-[10px] font-bold text-sm'
@@ -882,6 +1045,109 @@ export const OrderModule = ({
 							className='bg-indigo-600 text-white px-4 py-2 rounded-[10px] font-bold text-sm'
 						>
 							Registrar recebimento
+						</button>
+					</div>
+				</div>
+			</Modal>
+
+			{/* MODAL RECEBER EM LOTE (Pedido 002) */}
+			<Modal
+				isOpen={loteModalOpen}
+				onClose={() => setLoteModalOpen(false)}
+				title='Receber em lote'
+				size='sm'
+			>
+				<div className='space-y-4'>
+					<div className='rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600'>
+						<p>
+							<strong>{loteResumo.count}</strong> ordem(ns) ·{" "}
+							{loteResumo.clientes.length === 1
+								? loteResumo.clientes[0]
+								: `${loteResumo.clientes.length} clientes`}
+						</p>
+						<p className='mt-1'>
+							Total a receber:{" "}
+							<strong className='text-emerald-600'>{Utils.formatCurrency(loteResumo.soma)}</strong>
+						</p>
+						<p className='mt-1 text-2xs text-slate-400'>
+							Cada ordem recebe o seu restante. Só muda o pagamento — o status da ordem
+							(Aberta/Concluída) continua igual.
+						</p>
+					</div>
+					<div>
+						<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>
+							Data do pagamento
+						</label>
+						<input
+							type='date'
+							className='w-full border border-slate-200 p-2.5 rounded-[10px]'
+							value={loteData}
+							onChange={(e) => setLoteData(e.target.value)}
+						/>
+					</div>
+					<div>
+						<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>Forma</label>
+						<select
+							className='w-full border border-slate-200 p-2.5 rounded-[10px] bg-white'
+							value={loteForma}
+							onChange={(e) => setLoteForma(e.target.value)}
+						>
+							<option value='DINHEIRO'>Dinheiro</option>
+							<option value='PIX'>PIX</option>
+							<option value='DEBITO'>Cartão de Débito</option>
+							<option value='CREDITO'>Cartão de Crédito</option>
+						</select>
+					</div>
+					{(loteForma === "DEBITO" || loteForma === "CREDITO") && (
+						<div className='grid grid-cols-2 gap-3'>
+							<div>
+								<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>Bandeira</label>
+								<select
+									className='w-full border border-slate-200 p-2.5 rounded-[10px] bg-white'
+									value={loteBandeira}
+									onChange={(e) => setLoteBandeira(e.target.value)}
+								>
+									{cartaoTaxas.bandeiras
+										.filter((b) => b.ativo)
+										.map((b) => (
+											<option key={b.nome} value={b.nome}>{b.nome}</option>
+										))}
+								</select>
+							</div>
+							{loteForma === "CREDITO" && (
+								<div>
+									<label className='block text-xs font-bold text-slate-500 uppercase mb-1.5'>Parcelas</label>
+									<select
+										className='w-full border border-slate-200 p-2.5 rounded-[10px] bg-white'
+										value={String(loteParcelas)}
+										onChange={(e) => setLoteParcelas(Number(e.target.value))}
+									>
+										{Object.keys(
+											cartaoTaxas.bandeiras.find((b) => b.nome === loteBandeira)?.credito || { "1": 0 }
+										)
+											.map(Number)
+											.filter((n) => !Number.isNaN(n))
+											.sort((a, b) => a - b)
+											.map((p) => (
+												<option key={p} value={p}>{p}x</option>
+											))}
+									</select>
+								</div>
+							)}
+						</div>
+					)}
+					<div className='flex justify-end gap-2 pt-2'>
+						<button
+							onClick={() => setLoteModalOpen(false)}
+							className='px-4 py-2 rounded-[10px] font-bold text-sm text-slate-600 hover:bg-slate-100'
+						>
+							Cancelar
+						</button>
+						<button
+							onClick={confirmarReceberLote}
+							className='bg-emerald-600 text-white px-4 py-2 rounded-[10px] font-bold text-sm'
+						>
+							Confirmar {loteResumo.count} ordem(ns)
 						</button>
 					</div>
 				</div>

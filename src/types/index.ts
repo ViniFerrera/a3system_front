@@ -67,6 +67,22 @@ export interface Recebimento {
 	valor: number;
 	forma?: string;
 	taxa?: number;
+	// Pedido 007: snapshot do cartão (bandeira/parcelas/percentual "da época").
+	bandeira?: string | null;
+	parcelas?: number | null;
+	percentual?: number | null;
+}
+
+// Pedido 007: config de taxas de cartão por bandeira × parcelas (app_config
+// chave `cartao_taxas`). `credito` mapeia parcelas ("1".."N") → percentual.
+export interface BandeiraCartao {
+	nome: string;
+	ativo: boolean;
+	debito: number;
+	credito: Record<string, number>;
+}
+export interface CartaoTaxas {
+	bandeiras: BandeiraCartao[];
 }
 
 export interface Order {

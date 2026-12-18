@@ -244,11 +244,23 @@ type ListRow =
 	| { type: "order"; data: Order }
 	| { type: "orcamento"; data: Orcamento };
 
+// Pedido 002: ordem elegível para receber em lote = não cancelada e ainda com
+// saldo a receber (NÃO PAGO ou PARCIAL). PAGO (restante 0) e CANCELADA ficam fora.
+const restanteOrdem = (o: Order) =>
+	o.valor_restante != null ? o.valor_restante : Math.max(0, (o.total || 0) - (o.valor_recebido || 0));
+const elegivelLote = (o: Order) =>
+	o.status !== "CANCELADA" && restanteOrdem(o) > 0.005;
+
 interface OrdersListProps {
 	orders: Order[];
 	clients: Client[];
 	filteredOrders: Order[];
 	paginatedOrders: Order[];
+	// Pedido 002: seleção em lote.
+	selecionados: Set<number>;
+	onToggleSelecionado: (id: number) => void;
+	onSetSelecionados: (ids: number[]) => void;
+	onReceberLote: () => void;
 	summary: OrdersSummary;
 	uniqueServices: string[];
 
@@ -298,6 +310,10 @@ export const OrdersList = ({
 	clients,
 	filteredOrders,
 	paginatedOrders,
+	selecionados,
+	onToggleSelecionado,
+	onSetSelecionados,
+	onReceberLote,
 	summary,
 	uniqueServices,
 	filterStart,
@@ -371,6 +387,33 @@ export const OrdersList = ({
 
 	const totalRowsForPagination = allRowsSorted.length;
 	const totalPages = Math.max(1, Math.ceil(totalRowsForPagination / pageSize));
+
+	// Pedido 002: elegíveis em TODO o filtro (não só a página visível), base do
+	// "selecionar todas" e da barra de lote. A aba Orçado não participa.
+	const idsElegiveis = useMemo(
+		() =>
+			isOrcadoTab
+				? []
+				: allRowsSorted
+						.filter((r) => r.type === "order" && elegivelLote(r.data as Order))
+						.map((r) => Number((r.data as Order).id)),
+		[isOrcadoTab, allRowsSorted]
+	);
+	const selNoFiltro = useMemo(
+		() => idsElegiveis.filter((id) => selecionados.has(id)),
+		[idsElegiveis, selecionados]
+	);
+	const todasSelecionadas = idsElegiveis.length > 0 && selNoFiltro.length === idsElegiveis.length;
+	const somaRestanteSel = useMemo(() => {
+		const sel = new Set(selNoFiltro);
+		return allRowsSorted.reduce(
+			(acc, r) =>
+				r.type === "order" && sel.has(Number((r.data as Order).id))
+					? acc + restanteOrdem(r.data as Order)
+					: acc,
+			0
+		);
+	}, [allRowsSorted, selNoFiltro]);
 
 	return (
 		<div className='flex flex-col gap-3 lg:sticky lg:top-4 lg:h-[calc(100dvh_-_6.5rem)] lg:min-h-0'>
@@ -553,6 +596,38 @@ export const OrdersList = ({
 				)}
 			</div>
 
+			{/* 3b. BARRA DE RECEBER EM LOTE (Pedido 002) */}
+			{!isOrcadoTab && idsElegiveis.length > 0 && (
+				<div className='flex-shrink-0 flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2.5 bg-white border border-slate-200/70 rounded-2xl shadow-card'>
+					<label className='flex items-center gap-2 text-xs font-semibold text-ink-muted cursor-pointer'>
+						<input
+							type='checkbox'
+							checked={todasSelecionadas}
+							onChange={() => onSetSelecionados(todasSelecionadas ? [] : idsElegiveis)}
+							className='w-4 h-4 accent-primary-600 cursor-pointer'
+						/>
+						Selecionar todas em aberto ({idsElegiveis.length})
+					</label>
+					{selNoFiltro.length > 0 && (
+						<>
+							<span className='text-xs text-ink-faint'>
+								{selNoFiltro.length} selecionada(s) · falta{" "}
+								<strong className='text-amber-600'>{Utils.formatCurrency(somaRestanteSel)}</strong>
+							</span>
+							<button
+								onClick={onReceberLote}
+								className='ml-auto bg-emerald-600 text-white px-3 h-8 rounded-[10px] hover:bg-emerald-700 transition font-bold text-xs flex items-center gap-1.5'
+							>
+								Receber {selNoFiltro.length} em lote
+							</button>
+						</>
+					)}
+					<span className='w-full text-2xs text-ink-faint'>
+						Dica: ordens fora do período filtrado não entram na seleção — ajuste as datas para ver pendências antigas.
+					</span>
+				</div>
+			)}
+
 			{/* 4. TABELA */}
 			<div className='flex-1 min-h-0 flex flex-col gap-2'>
 				<DataTable
@@ -586,6 +661,9 @@ export const OrdersList = ({
 									onUpdateStatus={onUpdateStatus}
 									onReceber={onReceber}
 									onedriveConfig={onedriveConfig}
+									selecionavel={elegivelLote(row.data)}
+									selecionado={selecionados.has(Number(row.data.id))}
+									onToggleSelecionado={onToggleSelecionado}
 								/>
 							) : (
 								<OrcamentoRow

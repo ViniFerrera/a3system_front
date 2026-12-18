@@ -58,6 +58,10 @@ interface OrderRowProps {
 	onUpdateStatus: (order: Order, updates: Partial<Order>) => void;
 	onReceber: (order: Order) => void;
 	onedriveConfig: { cid: string; folderPath: string } | null;
+	// Pedido 002: seleção em lote.
+	selecionavel?: boolean;
+	selecionado?: boolean;
+	onToggleSelecionado?: (id: number) => void;
 }
 
 /**
@@ -75,6 +79,9 @@ export const OrderRow = React.memo(function OrderRow({
 	onUpdateStatus,
 	onReceber,
 	onedriveConfig,
+	selecionavel = false,
+	selecionado = false,
+	onToggleSelecionado,
 }: OrderRowProps) {
 	return (
 		<>
@@ -85,6 +92,18 @@ export const OrderRow = React.memo(function OrderRow({
 				onClick={() => onToggleExpand(Number(order.id))}
 			>
 				<td className='p-2 sm:p-3 font-mono text-xs text-ink-faint'>
+					{/* Pedido 002: checkbox de seleção para receber em lote. stopPropagation
+					    para o clique não expandir/recolher a linha. */}
+					{selecionavel && (
+						<input
+							type='checkbox'
+							checked={selecionado}
+							onClick={(e) => e.stopPropagation()}
+							onChange={() => onToggleSelecionado?.(Number(order.id))}
+							className='mr-1.5 align-middle w-3.5 h-3.5 accent-primary-600 cursor-pointer'
+							title='Selecionar para receber em lote'
+						/>
+					)}
 					<span>#{order.id}</span>
 					{order.nota_fiscal && <span className='ml-1 px-1 py-0.5 bg-info-100 text-info-700 rounded text-[9px] font-bold'>NF</span>}
 				</td>
@@ -254,11 +273,18 @@ export const OrderRow = React.memo(function OrderRow({
 										))}
 									</ul>
 									{(order.taxa_extra || 0) > 0 && (
-										<div className='num flex justify-end mt-2 pt-2 border-t border-slate-100 text-2xs text-red-500 font-bold'>
-											+ Juros/Taxas:{" "}
-											{Utils.formatCurrency(
-												order.taxa_extra || 0
-											)}
+										<div className='flex justify-end items-center gap-1.5 mt-2 pt-2 border-t border-slate-100 text-2xs text-red-500 font-bold'>
+											{/* Pedido 007: mostra a bandeira/parcelas do cartão quando houver. */}
+											{(() => {
+												const rc = (order.recebimentos || []).find((r) => r.bandeira);
+												return rc ? (
+													<span className='font-semibold text-slate-400'>
+														{rc.bandeira}
+														{rc.forma === "CREDITO" && rc.parcelas ? ` ${rc.parcelas}x` : ""} ·
+													</span>
+												) : null;
+											})()}
+											<span className='num'>+ Juros/Taxas: {Utils.formatCurrency(order.taxa_extra || 0)}</span>
 										</div>
 									)}
 								</div>

@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
-import { Order, Client, PriceRule } from "@/types";
+import { Order, Client, PriceRule, CartaoTaxas } from "@/types";
 import { Utils } from "@/utils";
 import { api } from "@/services/api";
 import { useLoading } from "@/components/ui/LoadingOverlay";
@@ -99,7 +99,8 @@ interface OrderFormPageProps {
 	priceTable: PriceRule[];
 	machines: Machine[];
 	presets: OrderPreset[];
-	debitTaxPercent: number;
+	/** Pedido 007: config de taxas de cartão por bandeira × parcelas. */
+	cartaoTaxas: CartaoTaxas;
 	onCancel: () => void;
 	/** Grava e sai para a lista. */
 	onSaved: (order: Order, modo: "criado" | "editado") => void;
@@ -136,7 +137,7 @@ export const OrderFormPage = ({
 	priceTable,
 	machines,
 	presets,
-	debitTaxPercent,
+	cartaoTaxas,
 	onCancel,
 	onSaved,
 	onSavedAndNew,
@@ -168,6 +169,19 @@ export const OrderFormPage = ({
 	// formas divididas; senão, o fluxo simples (uma forma + data).
 	const [pagamentoDividido, setPagamentoDividido] = useState(
 		() => !!(editingOrder?.recebimentos && editingOrder.recebimentos.length > 1)
+	);
+
+	// Pedido 007: bandeira/parcelas do cartão. Em edição, relê o snapshot do
+	// recebimento de cartão (não recalcula pela config nova — preserva a época).
+	const recCartaoInicial = (editingOrder?.recebimentos || []).find(
+		(r) => r.bandeira || r.forma === "DEBITO" || r.forma === "CREDITO"
+	);
+	const bandeirasAtivas = (cartaoTaxas?.bandeiras || []).filter((b) => b.ativo);
+	const [cartaoBandeira, setCartaoBandeira] = useState<string>(
+		() => recCartaoInicial?.bandeira || bandeirasAtivas[0]?.nome || ""
+	);
+	const [cartaoParcelas, setCartaoParcelas] = useState<number>(
+		() => recCartaoInicial?.parcelas || 1
 	);
 
 	// Itens da ordem em edição. Fonte única da grade — substitui o antigo par
@@ -206,6 +220,21 @@ export const OrderFormPage = ({
 		[gridSubtotal, formData.desconto_pontual, formData.taxa_extra]
 	);
 
+	// Pedido 007: forma de cartão + percentual resolvido pela bandeira/parcelas
+	// selecionadas. Débito usa 1 percentual; crédito varia por parcela.
+	const formaCartao =
+		formData.forma_pagamento === "DEBITO" || formData.forma_pagamento === "CREDITO";
+	const bandeiraSel =
+		bandeirasAtivas.find((b) => b.nome === cartaoBandeira) || bandeirasAtivas[0];
+	const percentualCartao = useMemo(() => {
+		if (!formaCartao || !bandeiraSel) return 0;
+		if (formData.forma_pagamento === "DEBITO") return Number(bandeiraSel.debito) || 0;
+		return Number(bandeiraSel.credito?.[String(cartaoParcelas)]) || 0;
+	}, [formaCartao, bandeiraSel, formData.forma_pagamento, cartaoParcelas]);
+	// Base da taxa: subtotal após desconto (a taxa não incide sobre ela mesma).
+	const baseCartao = gridSubtotal * (1 - (formData.desconto_pontual || 0) / 100);
+	const taxaCartao = formaCartao ? Number(((baseCartao * percentualCartao) / 100).toFixed(2)) : 0;
+
 	// Cliente criado no modal rápido entra no formulário sem o usuário procurar.
 	useEffect(() => {
 		if (!clienteRapidoCriado) return;
@@ -235,26 +264,20 @@ export const OrderFormPage = ({
 		};
 	}, [formData.cliente_id]);
 
-	// --- EFEITO: Calcular Taxa ao Mudar Forma de Pagamento ---
+	// --- EFEITO: Calcular Taxa de cartão ao mudar forma/bandeira/parcelas (007) ---
+	// Débito e crédito aplicam o percentual da bandeira × parcelas sobre a base
+	// (subtotal após desconto). Ao sair do cartão, zera a taxa (só em ordem nova,
+	// para não apagar um ajuste manual numa edição).
 	useEffect(() => {
-		if (formData.forma_pagamento === "DEBITO" && debitTaxPercent > 0) {
-			const subtotal =
-				gridSubtotal * (1 - (formData.desconto_pontual || 0) / 100);
-			const extra = subtotal * (debitTaxPercent / 100);
-			setFormData((prev) => ({ ...prev, taxa_extra: extra }));
-		} else if (
-			formData.forma_pagamento !== "DEBITO" &&
-			formData.taxa_extra !== 0 &&
-			!editingOrder
-		) {
+		if (formaCartao && percentualCartao > 0) {
+			setFormData((prev) =>
+				prev.taxa_extra === taxaCartao ? prev : { ...prev, taxa_extra: taxaCartao }
+			);
+		} else if (!formaCartao && formData.taxa_extra !== 0 && !editingOrder) {
 			setFormData((prev) => ({ ...prev, taxa_extra: 0 }));
 		}
-	}, [
-		formData.forma_pagamento,
-		gridSubtotal,
-		formData.desconto_pontual,
-		debitTaxPercent,
-	]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [formaCartao, percentualCartao, taxaCartao]);
 
 	// Espelha o rascunho para o pai. Fora das dependências de propósito: o pai
 	// só lê no momento em que precisa decidir se pergunta antes de descartar.
@@ -360,9 +383,31 @@ export const OrderFormPage = ({
 		// backend deriva status/forma/data deles. PAGO simples = 1 recebimento com
 		// o total; PAGO dividido ou PARCIAL = as linhas do editor; NÃO PAGO = vazio.
 		const dpBase = (formData.data_pagamento || Utils.localIsoNow()).slice(0, 10);
-		let recebimentosPayload: { data: string; valor: number; forma: string }[] = [];
+		type RecPayload = {
+			data: string; valor: number; forma: string;
+			bandeira?: string | null; parcelas?: number | null; percentual?: number | null; taxa?: number;
+		};
+		// Pedido 007: anexa o snapshot do cartão à linha de cartão. `taxaLinha` é o
+		// valor R$ do juros (só no caso de forma única; no dividido o total já traz
+		// a taxa embutida e não a rateamos por linha neste round).
+		const enriquecerCartao = (r: RecPayload, taxaLinha: number): RecPayload => {
+			if (r.forma !== "DEBITO" && r.forma !== "CREDITO") return r;
+			const pct = r.forma === "DEBITO"
+				? Number(bandeiraSel?.debito) || 0
+				: Number(bandeiraSel?.credito?.[String(cartaoParcelas)]) || 0;
+			return {
+				...r,
+				bandeira: cartaoBandeira || bandeiraSel?.nome || null,
+				parcelas: r.forma === "CREDITO" ? cartaoParcelas : 1,
+				percentual: pct,
+				taxa: taxaLinha,
+			};
+		};
+		let recebimentosPayload: RecPayload[] = [];
 		if (novoStatusPagamento === "PAGO" && !pagamentoDividido) {
-			recebimentosPayload = [{ data: dpBase, valor: total, forma: formData.forma_pagamento || "" }];
+			recebimentosPayload = [
+				enriquecerCartao({ data: dpBase, valor: total, forma: formData.forma_pagamento || "" }, taxaCartao),
+			];
 		} else if (novoStatusPagamento === "PAGO" || novoStatusPagamento === "PARCIAL") {
 			recebimentosPayload = (formData.recebimentos || [])
 				.map((r) => ({
@@ -370,7 +415,8 @@ export const OrderFormPage = ({
 					valor: Number(r.valor) || 0,
 					forma: r.forma || "",
 				}))
-				.filter((r) => r.valor > 0);
+				.filter((r) => r.valor > 0)
+				.map((r) => enriquecerCartao(r, 0));
 		}
 		// Guarda: uma ordem PARCIAL antiga "a conferir" (sem recebimentos lançados)
 		// não deve virar NÃO PAGO só por ser salva sem mexer no pagamento. Nesse
@@ -724,6 +770,47 @@ export const OrderFormPage = ({
 									<option value='CREDITO'>Cartão de Crédito</option>
 								</Select>
 							</div>
+							{/* Pedido 007: bandeira + parcelas definem o percentual de cartão,
+							    aplicado automaticamente na taxa (editável no campo abaixo). */}
+							{formaCartao && (
+								<div className='rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2'>
+									<div className='grid grid-cols-2 gap-2'>
+										<div>
+											<label className={rotulo}>Bandeira</label>
+											<Select
+												value={cartaoBandeira}
+												onChange={(e) => setCartaoBandeira(e.target.value)}
+											>
+												{bandeirasAtivas.length === 0 && <option value=''>—</option>}
+												{bandeirasAtivas.map((b) => (
+													<option key={b.nome} value={b.nome}>{b.nome}</option>
+												))}
+											</Select>
+										</div>
+										{formData.forma_pagamento === "CREDITO" && (
+											<div>
+												<label className={rotulo}>Parcelas</label>
+												<Select
+													value={String(cartaoParcelas)}
+													onChange={(e) => setCartaoParcelas(Number(e.target.value))}
+												>
+													{Object.keys(bandeiraSel?.credito || { "1": 0 })
+														.map(Number)
+														.filter((n) => !Number.isNaN(n))
+														.sort((a, b) => a - b)
+														.map((p) => (
+															<option key={p} value={p}>{p}x</option>
+														))}
+												</Select>
+											</div>
+										)}
+									</div>
+									<p className='text-2xs text-slate-500'>
+										Taxa {percentualCartao.toFixed(2).replace(".", ",")}% sobre o valor após
+										desconto → <strong>{Utils.formatCurrency(taxaCartao)}</strong>
+									</p>
+								</div>
+							)}
 							<div>
 								<label className={rotulo} htmlFor='ordem-taxa'>
 									Taxa / juros (R$)
