@@ -196,6 +196,16 @@ export const OrderFormPage = ({
 		[gridItems]
 	);
 
+	// Valor final da ordem (subtotal após desconto + taxa extra). Fica no escopo
+	// do render porque o editor de Recebimentos (Pedidos 003/004) precisa dele
+	// para calcular "restante"; o handleSave recomputa o mesmo valor para gravar.
+	const totalOrdem = useMemo(
+		() =>
+			gridSubtotal * (1 - (formData.desconto_pontual || 0) / 100) +
+			(formData.taxa_extra || 0),
+		[gridSubtotal, formData.desconto_pontual, formData.taxa_extra]
+	);
+
 	// Cliente criado no modal rápido entra no formulário sem o usuário procurar.
 	useEffect(() => {
 		if (!clienteRapidoCriado) return;
@@ -772,7 +782,7 @@ export const OrderFormPage = ({
 							const status = formData.status_pagamento;
 							const recs = formData.recebimentos || [];
 							const recebido = recs.reduce((s, r) => s + (Number(r.valor) || 0), 0);
-							const restante = Math.max(0, (total || 0) - recebido);
+							const restante = Math.max(0, (totalOrdem || 0) - recebido);
 							const mostrarEditor = status === "PARCIAL" || (status === "PAGO" && pagamentoDividido);
 							const setRecs = (novos: any[]) => setFormData((prev) => ({ ...prev, recebimentos: novos }));
 							const updRec = (i: number, campo: string, val: any) =>
@@ -788,7 +798,7 @@ export const OrderFormPage = ({
 													const novo = !pagamentoDividido;
 													setPagamentoDividido(novo);
 													if (novo && recs.length === 0) {
-														setRecs([{ data: (formData.data_pagamento || Utils.localIsoNow()).slice(0, 10), valor: total || 0, forma: formData.forma_pagamento || "PIX" }]);
+														setRecs([{ data: (formData.data_pagamento || Utils.localIsoNow()).slice(0, 10), valor: totalOrdem || 0, forma: formData.forma_pagamento || "PIX" }]);
 													}
 												}}
 												className='text-2xs font-bold text-primary-600 hover:text-primary-700'
